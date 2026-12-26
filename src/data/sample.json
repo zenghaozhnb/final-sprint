@@ -1,0 +1,189 @@
+{
+  "subject": {
+    "name": "示例题库 · 计算机基础",
+    "color": "#147d67"
+  },
+  "chapters": [
+    { "key": "fundamentals", "name": "计算机基础" },
+    { "key": "data", "name": "数据结构" },
+    { "key": "os", "name": "操作系统" },
+    { "key": "network", "name": "计算机网络" }
+  ],
+  "questions": [
+    {
+      "chapter": "fundamentals",
+      "type": "single",
+      "stem": "计算机中，CPU 的中文名称是什么？",
+      "options": [
+        { "id": "A", "text": "中央处理器" },
+        { "id": "B", "text": "内存储器" },
+        { "id": "C", "text": "输入设备" },
+        { "id": "D", "text": "输出设备" }
+      ],
+      "answer": ["A"],
+      "analysis": "CPU 即 Central Processing Unit，中文为中央处理器，是计算机的运算和控制核心。"
+    },
+    {
+      "chapter": "fundamentals",
+      "type": "blank",
+      "stem": "1 个字节（Byte）等于____个二进制位（bit）。",
+      "options": [],
+      "answer": ["8"],
+      "analysis": "1 Byte = 8 bit，这是计算机存储容量的基本换算关系。"
+    },
+    {
+      "chapter": "fundamentals",
+      "type": "blank",
+      "stem": "二进制数 1010 转换为十进制数是____。",
+      "options": [],
+      "answer": ["10"],
+      "analysis": "1×2³ + 0×2² + 1×2¹ + 0×2⁰ = 8 + 2 = 10。"
+    },
+    {
+      "chapter": "fundamentals",
+      "type": "judge",
+      "stem": "一个算法至少应该有一个输出。",
+      "options": [
+        { "id": "A", "text": "正确" },
+        { "id": "B", "text": "错误" }
+      ],
+      "answer": ["A"],
+      "analysis": "算法可以没有输入，但必须至少有一个输出，否则算法没有意义。"
+    },
+    {
+      "chapter": "data",
+      "type": "single",
+      "stem": "栈（Stack）这种数据结构的特点是？",
+      "options": [
+        { "id": "A", "text": "先进先出" },
+        { "id": "B", "text": "后进先出" },
+        { "id": "C", "text": "随机存取" },
+        { "id": "D", "text": "只能从队尾删除" }
+      ],
+      "answer": ["B"],
+      "analysis": "栈只允许在栈顶插入和删除元素，因此遵循后进先出（LIFO）原则。"
+    },
+    {
+      "chapter": "data",
+      "type": "multiple",
+      "stem": "下列哪些属于线性数据结构？",
+      "options": [
+        { "id": "A", "text": "数组" },
+        { "id": "B", "text": "链表" },
+        { "id": "C", "text": "栈" },
+        { "id": "D", "text": "二叉树" }
+      ],
+      "answer": ["A", "B", "C"],
+      "analysis": "数组、链表、栈和队列都是线性结构；二叉树属于非线性结构。"
+    },
+    {
+      "chapter": "data",
+      "type": "judge",
+      "stem": "栈是一种先进先出（FIFO）的数据结构。",
+      "options": [
+        { "id": "A", "text": "正确" },
+        { "id": "B", "text": "错误" }
+      ],
+      "answer": ["B"],
+      "analysis": "栈是后进先出（LIFO）；先进先出（FIFO）是队列的特点。"
+    },
+    {
+      "chapter": "data",
+      "type": "blank",
+      "stem": "队列遵循“____先出”的原则（填两个字）。",
+      "options": [],
+      "answer": ["先进"],
+      "analysis": "队列在队尾插入、在队头删除，先进入队列的元素先离开。"
+    },
+    {
+      "chapter": "os",
+      "type": "single",
+      "stem": "下列软件中，不属于操作系统的是？",
+      "options": [
+        { "id": "A", "text": "Windows" },
+        { "id": "B", "text": "Linux" },
+        { "id": "C", "text": "Android" },
+        { "id": "D", "text": "Photoshop" }
+      ],
+      "answer": ["D"],
+      "analysis": "Photoshop 是图像处理应用软件，其余三项都是操作系统。"
+    },
+    {
+      "chapter": "os",
+      "type": "multiple",
+      "stem": "下列哪些属于操作系统？",
+      "options": [
+        { "id": "A", "text": "Windows" },
+        { "id": "B", "text": "Linux" },
+        { "id": "C", "text": "Android" },
+        { "id": "D", "text": "MySQL" }
+      ],
+      "answer": ["A", "B", "C"],
+      "analysis": "Windows、Linux、Android 都是操作系统；MySQL 是关系型数据库管理系统。"
+    },
+    {
+      "chapter": "os",
+      "type": "judge",
+      "stem": "数据库事务的原子性是指事务中的操作要么全部完成，要么全部不做。",
+      "options": [
+        { "id": "A", "text": "正确" },
+        { "id": "B", "text": "错误" }
+      ],
+      "answer": ["A"],
+      "analysis": "原子性（Atomicity）保证事务是不可分割的最小工作单元。"
+    },
+    {
+      "chapter": "os",
+      "type": "blank",
+      "stem": "在 Windows 中，关闭当前活动窗口的常用键盘快捷键是 Alt + ____。",
+      "options": [],
+      "answer": ["F4"],
+      "analysis": "Alt + F4 用于关闭当前活动窗口；在桌面上按下会弹出关机对话框。"
+    },
+    {
+      "chapter": "network",
+      "type": "single",
+      "stem": "HTTP 协议属于 TCP/IP 模型的哪一层？",
+      "options": [
+        { "id": "A", "text": "网络接口层" },
+        { "id": "B", "text": "网际层" },
+        { "id": "C", "text": "传输层" },
+        { "id": "D", "text": "应用层" }
+      ],
+      "answer": ["D"],
+      "analysis": "HTTP、FTP、DNS、SMTP 等都属于应用层协议。"
+    },
+    {
+      "chapter": "network",
+      "type": "multiple",
+      "stem": "下列哪些属于应用层协议？",
+      "options": [
+        { "id": "A", "text": "HTTP" },
+        { "id": "B", "text": "FTP" },
+        { "id": "C", "text": "DNS" },
+        { "id": "D", "text": "IP" }
+      ],
+      "answer": ["A", "B", "C"],
+      "analysis": "IP 属于网际层协议；HTTP、FTP、DNS 都属于应用层协议。"
+    },
+    {
+      "chapter": "network",
+      "type": "judge",
+      "stem": "一台计算机的 IP 地址和 MAC 地址都是固定不变、全球唯一的。",
+      "options": [
+        { "id": "A", "text": "正确" },
+        { "id": "B", "text": "错误" }
+      ],
+      "answer": ["B"],
+      "analysis": "MAC 地址通常全球唯一且固定在网卡上；IP 地址可以随网络环境或 DHCP 分配而变化。"
+    },
+    {
+      "chapter": "network",
+      "type": "blank",
+      "stem": "HTTP 协议默认使用的端口号是____。",
+      "options": [],
+      "answer": ["80"],
+      "analysis": "HTTP 默认端口是 80，HTTPS 默认端口是 443。"
+    }
+  ]
+}

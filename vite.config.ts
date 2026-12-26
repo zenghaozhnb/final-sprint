@@ -4,6 +4,9 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  // Relative asset URLs let the same build live at a GitHub Pages project path
+  // (https://name.github.io/final-sprint/) or at a custom domain root.
+  base: './',
   plugins: [
     react(),
     VitePWA({
@@ -29,10 +32,11 @@ export default defineConfig({
       workbox: {
         navigateFallback: 'index.html',
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+        globIgnores: ['**/tesseract/**'],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            urlPattern: /\/tessdata\/.*\.traineddata\.gz$/i,
+            urlPattern: /\/tesseract\/lang\/.*\.traineddata\.gz$/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'ocr-language-models',
@@ -41,7 +45,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/tesseract-core\/.*\.(?:js|wasm)$/i,
+            urlPattern: /\/tesseract\/(?:core\/.*|worker\.min\.js)$/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'ocr-core',

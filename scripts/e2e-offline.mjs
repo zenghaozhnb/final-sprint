@@ -1,0 +1,56 @@
+import { launchE2EBrowser } from './browser.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+const base = process.argv[2] || 'http://127.0.0.1:4173';
+fs.mkdirSync(path.resolve('artifacts/screenshots'), { recursive: true });
+const browser = await launchE2EBrowser({ args: ['--enable-features=msEdgePWA'] });
+const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' });
+const page = await context.newPage();
+const errors = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', (e) => errors.push(e.message));
+await page.goto(`${base}/#/`, { waitUntil: 'networkidle' });
+const sw = await page.evaluate(async () => {
+  if (!('serviceWorker' in navigator)) return { supported: false };
+  const registration = await navigator.serviceWorker.ready;
+  return { supported: true, active: registration.active?.state, controller: Boolean(navigator.serviceWorker.controller), scope: registration.scope };
+});
+console.log('SERVICE WORKER:', JSON.stringify(sw));
+if (!sw.supported) throw new Error('Service worker is not supported');
+if (!sw.controller) {
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+}
+const cached = await page.evaluate(async () => {
+  const keys = await caches.keys();
+  let entries = 0;
+  for (const key of keys) entries += (await (await caches.open(key)).keys()).length;
+  return { keys, entries };
+});
+console.log('CACHES:', JSON.stringify(cached));
+await page.locator('main').waitFor();
+await page.screenshot({ path: path.resolve('artifacts/screenshots/offline-before.png') });
+await context.setOffline(true);
+const reload = await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch((e) => { console.log('RELOAD ERROR:', e.message); return null; });
+if (!reload) throw new Error('Offline reload failed');
+await page.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 10000 });
+const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+console.log('OFFLINE HOME:', text.slice(0, 220));
+const offlineTitle = await page.title();
+if (!text.includes('把会做的题') && !text.includes('学习首页')) throw new Error('Offline page did not render the app');
+if (text.includes('ERR_INTERNET_DISCONNECTED')) throw new Error('Offline error page shown');
+await page.getByRole('button', { name: '先载入示例题库看看' }).click();
+await page.waitForTimeout(650);
+const bankText = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+if (!bankText.includes('示例题库') && !bankText.includes('16')) throw new Error('Offline sample bank failed');
+await page.screenshot({ path: path.resolve('artifacts/screenshots/offline-loaded-sample.png') });
+await page.goto(`${base}/#/practice`, { waitUntil: 'domcontentloaded' });
+await page.getByRole('button', { name: /开始练习/ }).last().click();
+await page.waitForTimeout(600);
+const sessionText = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+if (!sessionText.includes('保存并退出')) throw new Error('Offline practice did not start');
+await page.screenshot({ path: path.resolve('artifacts/screenshots/offline-practice.png') });
+console.log('OFFLINE RESULT:', JSON.stringify({ title: offlineTitle, home: text.includes('把会做的题'), sampleBank: bankText.includes('16'), practice: sessionText.includes('保存并退出'), errors }));
+await context.setOffline(false);
+await browser.close();
+if (errors.length) process.exitCode = 1;
