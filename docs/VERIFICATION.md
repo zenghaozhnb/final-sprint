@@ -2,22 +2,24 @@
 
 > 验证环境：Windows，Node.js v24.15.0，npm 11.12.1，Microsoft Edge（Chromium）无头模式。日期：2026-12-27。
 >
-> 验证对象：`final-sprint` v0.1.1 生产构建（`npm run build` → `dist/`）。首版 v0.1.0 的验证记录保留在本文档中，下列数量与结果已更新为当前版本。
+> 验证对象：`final-sprint` v0.1.1 生产构建（`npm run build` → `dist/`），以及同日追加的稳定本地服务修复。首版 v0.1.0 的验证记录保留在本文档中，下列数量与结果已更新为当前版本。
 
 ## 结果总览
 
 | 项目 | 命令 / 方式 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `npm test`（Vitest） | 77 / 77 通过 |
+| 单元测试 | `npm test`（Vitest） | 83 / 83 通过（12 个测试文件） |
 | 类型检查 | `npm run typecheck` | 通过 |
 | 生产构建 | `npm run build` | 通过；`dist/assets/index-C3c3aktu.js` 约 1,068 kB（gzip 337 kB）；Service Worker precache 25 entries / 2172.92 KiB |
-| 浏览器端到端 | `npm run test:e2e`（7 组场景，见下） | 全部通过，所有场景 `ERRORS: []` |
+| 浏览器端到端 | `npm run test:e2e`（自动构建 → 稳定服务器 4174 → 7 组场景，见下） | 全部通过，所有场景 `ERRORS: []` |
+| 稳定本地服务 | `scripts/serve-dist.mjs` + `tests/stableServer.test.ts` | 6 项请求/安全/缓存策略测试通过；E2E 全程经由该服务器运行 |
+| 一键稳定启动 | `启动刷刷计划.cmd` → `/healthz` 与真实浏览器 | 后台 PID 跨调用存活；二次启动复用同一 PID；停止脚本可停止；从其他目录启动成功 |
 | 生产依赖审计 | `npm audit --omit=dev` | 0 项 |
 | 全量依赖审计 | `npm audit` | 4 项 moderate，均在构建工具链内；生产运行时 0 项 |
 | 离线 PWA | `e2e-offline.mjs` | Service Worker 激活并接管；断网重载首页、载入示例、进入作答均通过 |
 | 子路径部署 | 本地静态服务器挂载 `/final-sprint/` 后离线重载 | Service Worker scope 为 `/final-sprint/`；离线首页与示例题库均正常 |
 
-## 单元测试范围（11 个测试文件，另有 `tests/helpers.ts`）
+## 单元测试范围（12 个测试文件，另有 `tests/helpers.ts`）
 
 - `answerSettings.test.ts`：默认键位与键名规范化，保留大小写字母/数字/Enter/空格并拒绝多字符或修饰键；按键冲突检测；默认模式、反馈节奏与自动下一题校验；旧会话缺键位快照时的回退。
 - `grading.test.ts`：单选、多选（全对/部分正确/错误）、判断、填空归一化与多可接受答案、未答不计分。
@@ -30,12 +32,13 @@
 - `importCommit.test.ts`：导入校验、重复跳过/覆盖保留学习数据/全部保留、待补全草稿与章节懒创建。
 - `importPptx.test.ts`：PPTX 文本与图片顺序提取。
 - `importPdfText.test.ts`：PDF 文本按题分段、跨行续行、选项与答案整理。
+- `stableServer.test.ts`：零依赖本地服务器的 `/healthz` 健康信息与 `no-store`、根页面与深层路由回退、JS MIME 与 `immutable` / `no-cache` 缓存策略、HEAD 无正文与缺失资源 404、`.traineddata.gz` 原样字节且无 `Content-Encoding`、非 GET/HEAD 返回 405、路径穿越防护。
 
 > 另有 OCR、DOCX、PDF 整合链路依赖真实浏览器文件 API，已通过类型检查/生产构建，但未纳入可重复的自动化准确率评测（见「未自动化覆盖」）。
 
 ## 浏览器端到端场景（Playwright，Edge/Chromium）
 
-每个 `e2e-*.mjs` 使用独立浏览器上下文（互不共享 IndexedDB），因此不会污染真实用户数据。
+`npm run test:e2e` 会先构建，再由 `scripts/serve-dist.mjs` 在 **4174** 端口启动独立的生产服务器（可用 `E2E_PORT` 覆盖，不影响日常使用的 4173），依次运行 7 组脚本后关闭。每个 `e2e-*.mjs` 使用独立浏览器上下文（互不共享 IndexedDB），因此不会污染真实用户数据。
 
 1. **`e2e-flow.mjs` — 顺序练习 → 错题本 → 重组卷 → 重做订正**
    - 载入示例题库，选择「计算机基础」4 题，开始顺序练习（默认热键 `A–H / Enter / M`）；
@@ -81,6 +84,9 @@
 
 ## 额外验证
 
+- **稳定本地服务（2026-12-27 追加）**：旧预览进程是会随代理会话结束的临时任务；本轮确认应用构建、数据与服务本身正常后，改为独立后台进程。通过 `cmd.exe` 实际执行 `启动刷刷计划.cmd`（测试时设置 `FINAL_SPRINT_NO_OPEN=1` 以免抢焦点）：首次就绪后 `/healthz` 返回 `{"ok":true,"app":"final-sprint","version":"0.1.1","pid":98360}`；在下一次独立命令调用中服务仍存活，首页 HTTP 200、标题正确、`Cache-Control: no-cache`；再次执行启动脚本提示已在运行且 PID 仍为 98360；执行 `停止刷刷计划.cmd` 后 `/healthz` 不可达且退出码 0；再从其他工作目录执行启动脚本可重新启动（PID 100108）。用无头 Edge 打开固定地址 `http://127.0.0.1:4173/`：标题、首页、`#root` 渲染正常，载入示例题库成功，Service Worker `activated` 且 scope 为 `http://127.0.0.1:4173/`，`ERRORS: []`。
+  - 稳定的本地服务仍依赖这台电脑和当前浏览器数据；它解决的是“临时预览一退出页面就打不开”，不是云端高可用。要实现换设备/关机也能访问，仍需要部署到 GitHub Pages 或自己的服务器。
+- **稳定服务器端到端**：同一份 `npm run test:e2e` 日志（`artifacts/e2e-stable-server.log`）显示 7 组场景经 4174 稳定服务器全部通过；离线场景 Service Worker 作用域为 `http://127.0.0.1:4174/`、缓存 19 条预缓存条目，离线重载与载入示例、进入作答结果为 `home:true, sampleBank:true, practice:true, errors:[]`。
 - **子路径托管**：用独立静态服务器把 `dist/` 挂在 `http://127.0.0.1:4190/final-sprint/`（模拟 GitHub Pages 项目站点）。首次加载后 Service Worker scope 正确为 `/final-sprint/`；断网重载、载入示例题库均成功。
 - **答题设置视觉检查**：人工查看了桌面与手机「数据与设置」中的答题设置卡、键位监听态、冲突 Toast、默认练习方式/反馈切换、自动下一题提示和设置保存态；确认手机端键位卡为两列、设置说明与按钮清晰可点。
 - **视觉检查**：人工查看了桌面首页、题库、导入预览/完成、练习设置（包括默认背题与自动下一题状态）、作答反馈、背题、结果页、错题本、重组卷详情、数据与设置，以及移动端首页/题库/练习/反馈/错题本等截图；期间发现并修复了移动端题库双列横向溢出、会话页标题重叠、错题筛选原生按钮样式、桌面首页科目卡被压成窄条、手机首页已载入数据时指标卡与功能入口横向溢出等布局问题。最后一轮针对首页载入数据后的布局补充了浏览器回归断言。
@@ -93,6 +99,7 @@
 - PWA 安装提示与不同浏览器的「清除站点数据」行为由浏览器决定，未做自动化。
 - 打印 / 另存为 PDF 依赖浏览器打印引擎，本轮只验证了打印视图路由与界面（未对系统打印对话框做自动化）。
 - 4 项 moderate 依赖提示位于构建期工具链（`vite-plugin-pwa` 的 `workbox-build` → `glob` / `minimatch`），不随应用发给浏览器；需等待上游兼容升级，未用 `npm audit fix --force` 强行降级。
+- 稳定服务是仅监听 `127.0.0.1` 的本机进程：关机、退出 Windows 用户会话，或在任务管理器结束该 Node 进程后，需要重新双击 `启动刷刷计划.cmd`。它不会随开机自动启动。浏览器数据按来源隔离，访问时不要自行把 `127.0.0.1:4173` 改成 `localhost:4173`。
 
 ## 复现
 
@@ -102,6 +109,8 @@ npm test
 npm run typecheck
 npm run build
 npm run test:e2e
+npm run start                    # 或直接双击根目录的 启动刷刷计划.cmd
+npm run stop                     # 或双击 停止刷刷计划.cmd
 ```
 
-`npm run test:e2e` 会先构建，再启动 preview（默认 `127.0.0.1:4173`），依次运行 7 组脚本；截图、下载样例和日志输出到被 Git 忽略的 `artifacts/`。若 4173 端口已被其他进程占用，请先停止那个 preview 再运行。
+`npm run test:e2e` 会先构建，再用稳定服务器在独立端口 **4174** 启动并依次运行 7 组脚本，结束后自动关闭测试服务；不会影响 4173 上正在使用的页面。E2E 截图、下载样例和日志输出到被 Git 忽略的 `artifacts/`。日常使用推荐双击 `启动刷刷计划.cmd`，固定访问 `http://127.0.0.1:4173/`；`npm run preview` 只用于临时开发验证。

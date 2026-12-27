@@ -3,7 +3,10 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const base = 'http://127.0.0.1:4173';
+// Run E2E on a separate port so they never disturb the everyday service (4173)
+// or an open browser tab that is using it.
+const port = Number(process.env.E2E_PORT || 4174);
+const base = `http://127.0.0.1:${port}`;
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 console.log('\n[1/3] Building production bundle...');
@@ -14,18 +17,24 @@ const build = spawnSync(npmCommand, ['run', 'build'], {
 });
 if (build.status !== 0) process.exit(build.status ?? 1);
 
-console.log('\n[2/3] Starting preview server...');
-const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
-const preview = spawn(process.execPath, [viteBin, 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort'], {
-  cwd: root,
-  stdio: 'inherit',
-});
+console.log(`\n[2/3] Starting the stable local server on ${base}...`);
+const server = spawn(
+  process.execPath,
+  [path.join(root, 'scripts', 'serve-dist.mjs'), '--host', '127.0.0.1', '--port', String(port)],
+  {
+    cwd: root,
+    stdio: 'inherit',
+  },
+);
 
 async function waitForServer() {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
-      const response = await fetch(base);
-      if (response.ok) return;
+      const response = await fetch(`${base}/healthz`);
+      if (response.ok) {
+        const info = await response.json();
+        if (info?.ok === true && info.app === 'final-sprint') return;
+      }
     } catch {
       // Server is still starting.
     }
@@ -54,7 +63,7 @@ try {
   console.error(error);
   exitCode = 1;
 } finally {
-  if (preview.exitCode === null) preview.kill();
+  if (server.exitCode === null) server.kill();
 }
 
 process.exit(exitCode);

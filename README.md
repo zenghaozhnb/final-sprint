@@ -154,11 +154,26 @@ npm run dev
 npm run prepare:ocr
 ```
 
-生产构建与本地预览：
+### 稳定使用（推荐）
+
+日常刷题请直接在项目根目录双击 **`启动刷刷计划.cmd`**，不要依赖终端里的开发进程：
+
+- `dist/` 不存在时，启动脚本会先自动构建一次；已有构建时直接启动。
+- 它会在后台启动一个独立的生产服务器并打开固定地址 **http://127.0.0.1:4173/**；关闭黑色启动窗口不会停止服务。
+- 再次双击会复用已在运行的服务并重新打开页面，不会重复启动；要停止服务可双击 **`停止刷刷计划.cmd`**，或运行 `npm run stop`。
+- 服务只监听本机回环地址，提供 `/healthz`（返回应用名、版本、PID）和静态资源缓存策略；日志位于 `artifacts/logs/stable-server.log` 与 `artifacts/logs/stable-server.err.log`。
+
+> **地址要固定**：请始终使用 `127.0.0.1:4173`，不要改成 `localhost:4173`。浏览器按「协议 + 主机 + 端口」隔离 IndexedDB，换一个写法会看到另一份数据；旧数据仍在原来那个地址对应的浏览器数据中。
+>
+> `npm run preview` 只是验证用的临时进程，会随终端或代理会话结束而退出；日常请使用上面的双击启动方式。
+
+开发者也可以手动运行同一套服务器：
 
 ```bash
 npm run build     # tsc --noEmit + vite build，产物在 dist/
-npm run preview   # http://127.0.0.1:4173
+npm run start     # 前台运行稳定服务器（Ctrl+C 停止；http://127.0.0.1:4173）
+npm run start:background  # 或由脚本在后台启动并打开浏览器
+npm run preview   # Vite preview，仅用于开发验证
 ```
 
 > `public/tesseract/` 约 54 MB，由安装脚本从 npm 包生成，已在 `.gitignore` 中忽略；不要手动提交。
@@ -239,13 +254,13 @@ npm run typecheck
 # 生产构建（包含 PWA/Service Worker）
 npm run build
 
-# 浏览器端到端场景（自动 build → preview → 顺序跑 7 组场景）
+# 浏览器端到端场景（自动 build → 稳定服务器 4174 → 顺序跑 7 组场景）
 npm run test:e2e
 ```
 
 当前自动化覆盖：
 
-- **77 项单元测试**：判分（单选、多选部分正确、填空标准化与多答案、判断题）、错题状态机与累计频次、背题按作答自动判「会 / 不会」、错题/练习选题与完全掌握过滤、统计口径、数据库仓库层（`fake-indexeddb`，含背题事务、自动判分、回滚与百分百会）、文本解析、表格导入、提交去重/覆盖、PPTX 解析、PDF 文本分段、答题设置的按键规范化/冲突判断/默认值与自动下一题规则等。
+- **83 项单元测试**：判分（单选、多选部分正确、填空标准化与多答案、判断题）、错题状态机与累计频次、背题按作答自动判「会 / 不会」、错题/练习选题与完全掌握过滤、统计口径、数据库仓库层（`fake-indexeddb`，含背题事务、自动判分、回滚与百分百会）、文本解析、表格导入、提交去重/覆盖、PPTX 解析、PDF 文本分段、答题设置的按键规范化/冲突判断/默认值与自动下一题规则，以及稳定本地服务器的路由回退、MIME/缓存策略、HEAD、OCR 语言包、错误方法与路径穿越防护等。
 - **7 组浏览器场景**（`scripts/e2e-*.mjs`）：
   1. `e2e-flow`：载入示例 → 顺序练习 4 题（单选/填空/判断）→ 错一题 → 结果页 → 错题本 → 生成错题重组卷 → 重做并订正 → 已订正仍保留 1 次错误。
   2. `e2e-recite`：背题模式 → 单选/判断点选项立即判分、填空提交即判分 → 答对自动记「会」、答错自动记「不会」并入错题本 → 答对后点「百分百会」→ 结果页不计累计正确率 → 新一组默认跳过已掌握题，打开「包含已完全掌握」后恢复为 4 题。
@@ -255,7 +270,7 @@ npm run test:e2e
   6. `e2e-mobile`：390×844 移动视口下逐页检查无横向溢出与作答反馈，并截图。
   7. `e2e-offline`：Service Worker 激活并接管后断网，重新加载首页、载入示例题库并进入作答，确认 PWA 离线核心流程可用。
 
-**E2E 浏览器说明**：脚本自动寻找系统已安装的 Edge/Chrome；也可以通过环境变量 `E2E_BROWSER` 指定可执行文件路径。若机器上没有任何可用浏览器，先执行 `npx playwright install chromium`。E2E 截图、导出的测试文件和日志写到 `artifacts/`，已被 Git 忽略。Linux CI 默认只运行单元测试与生产构建（见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）。
+**E2E 浏览器说明**：脚本自动寻找系统已安装的 Edge/Chrome；也可以通过环境变量 `E2E_BROWSER` 指定可执行文件路径。若机器上没有任何可用浏览器，先执行 `npx playwright install chromium`。`npm run test:e2e` 会在 **4174** 端口启动新的稳定服务器并自动关闭，不会影响你正在使用的 4173 页面（可用 `E2E_PORT` 覆盖）。E2E 截图、导出的测试文件和日志写到 `artifacts/`，已被 Git 忽略。Linux CI 默认只运行单元测试与生产构建（见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）。
 
 本轮实际验证的环境、逐项结果、离线/子路径测试与未自动化覆盖项见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
@@ -280,7 +295,12 @@ npm run test:e2e
 │  ├─ data/                  # 16 道示例题
 │  └─ styles.css             # 完整视觉系统与响应式样式
 ├─ tests/                    # Vitest 单元测试
-├─ scripts/                  # OCR 资源复制、示例/品牌素材生成、浏览器 E2E 脚本
+├─ scripts/
+│  ├─ serve-dist.mjs         # 零依赖本地生产服务器（静态资源、MIME/缓存、/healthz）
+│  ├─ local-service.mjs      # 稳定服务探测与固定地址常量
+│  ├─ launch.mjs             # 后台启动、等待就绪、打开浏览器
+│  ├─ stop-server.mjs        # 停止后台稳定服务
+│  └─ ...                    # OCR 资源复制、示例/品牌素材生成、浏览器 E2E 脚本
 ├─ public/                   # PWA 图标、OG 图、示例文件、.nojekyll（tesseract/ 由安装生成）
 ├─ docs/
 │  ├─ superpowers/specs/     # 产品与技术设计说明
@@ -288,6 +308,8 @@ npm run test:e2e
 │  ├─ VERIFICATION.md        # 本轮测试与验证记录
 │  └─ screenshots/           # README 使用的界面截图
 ├─ .github/workflows/        # CI 与 GitHub Pages 部署
+├─ 启动刷刷计划.cmd           # 双击：启动/复用稳定服务并打开浏览器
+├─ 停止刷刷计划.cmd           # 双击：停止稳定服务
 ├─ README.md
 └─ LICENSE (MIT)
 ```
