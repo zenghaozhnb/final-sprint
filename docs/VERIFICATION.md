@@ -18,9 +18,9 @@
 | 全量依赖审计 | `npm audit` | 4 项 moderate，均在构建工具链内；生产运行时 0 项 |
 | 离线 PWA | `e2e-offline.mjs` | Service Worker 激活并接管；断网重载首页、载入示例、进入作答均通过 |
 | 子路径部署 | 本地静态服务器挂载 `/final-sprint/` 后离线重载 | Service Worker scope 为 `/final-sprint/`；离线首页与示例题库均正常 |
-| GitHub Pages 在线站点 | <https://zenghaozhnb.github.io/final-sprint/> | HTTPS 可访问；发布分支 `gh-pages` 至 `b195bf9`；Pages legacy build 状态 `built`（2026-12-27T13:52:12Z） |
-| 在线版 PWA | 无头 Edge 访问上述 HTTPS 地址 | 标题、桌面/390×844 手机页面正常；Service Worker scope 为 `/final-sprint/`；manifest `standalone`；无 console error |
-| 在线版离线 | 在线加载并接管后断网重载 | 首页重新载入、载入示例、进入顺序练习题卡可见 |
+| GitHub Pages 在线站点 | <https://zenghaozhnb.github.io/final-sprint/> | HTTPS 可访问；发布分支 `gh-pages` 至 `9f5b0c7`（v0.1.3）；Pages legacy build 状态 `built`（2026-12-27T14:32:03Z） |
+| 在线版 PWA | 无头 Edge 访问上述 HTTPS 地址 | 线上 v0.1.3：标题/页脚正确；Service Worker scope 为 `/final-sprint/`；manifest `standalone`；无 console error |
+| 在线版离线 | 在线加载并接管后断网重载 | 线上 v0.1.3：首页重新载入、载入示例、进入顺序练习，题卡与手机专注模式壳均生效 |
 
 ## 单元测试范围（13 个测试文件，另有 `tests/helpers.ts`）
 
@@ -109,13 +109,14 @@
 - **答题设置视觉检查**：人工查看了桌面与手机「数据与设置」中的答题设置卡、键位监听态、冲突 Toast、默认练习方式/反馈切换、自动下一题提示和设置保存态；确认手机端键位卡为两列、设置说明与按钮清晰可点。
 - **视觉检查**：人工查看了桌面首页、题库、导入预览/完成、练习设置（包括默认背题与自动下一题状态）、作答反馈、背题、结果页、错题本、重组卷详情、数据与设置，以及移动端首页/题库/练习/反馈/错题本等截图；期间发现并修复了移动端题库双列横向溢出、会话页标题重叠、错题筛选原生按钮样式、桌面首页科目卡被压成窄条、手机首页已载入数据时指标卡与功能入口横向溢出等布局问题。最后一轮针对首页载入数据后的布局补充了浏览器回归断言。
 - **GitHub Pages 在线部署（2026-12-27 追加）**：
-  - 公开仓库：<https://github.com/zenghaozhnb/final-sprint>；默认分支 `main` 指向源码与文档，`gh-pages` 分支以 5 个增量提交发布 `dist/`（`c13dfe8` 应用壳 → `264d81d` OCR worker/core → `2588f81` 中文语言包 → `c9fd21f` 英文语言包 → `b195bf9` v0.1.2 安装入口与新版产物，共 32 个文件，约 60.6 MB）。Pages 使用 legacy branch build，Source 为 `gh-pages / (root)`，`https_enforced: true`，仓库 homepage 指向在线站点。
+  - 公开仓库：<https://github.com/zenghaozhnb/final-sprint>；默认分支 `main` 指向源码与文档，`gh-pages` 分支以 6 个增量提交发布 `dist/`（`c13dfe8` 应用壳 → `264d81d` OCR worker/core → `2588f81` 中文语言包 → `c9fd21f` 英文语言包 → `b195bf9` v0.1.2 安装入口与新版产物 → `9f5b0c7` v0.1.3 手机专注答题与升级后的前端资源，共 32 个文件，约 60.6 MB）。Pages 使用 legacy branch build，Source 为 `gh-pages / (root)`，`https_enforced: true`，仓库 homepage 指向在线站点。
   - 用无头 Edge 首次访问 `https://zenghaozhnb.github.io/final-sprint/`：标题为「大学生期末刷刷计划」；载入示例后进入题库；进入顺序练习并作答，反馈卡正常显示。
   - 在线 PWA 检查（`artifacts/online-report.json`）：Service Worker `active`/`activating` 后 scope 为 `https://zenghaozhnb.github.io/final-sprint/`，重新加载后由同一 `sw.js` 接管；manifest 名称「大学生期末刷刷计划」、short_name「期末刷刷」、`display: standalone`、`start_url: ./`、`scope: ./`，列出 192/512/maskable 图标。`index.html`、`sw.js`、manifest、图标、示例 Excel、OCR worker、core 与中英语言包共 11 项资源 HEAD 均返回 200（语言包 Content-Length 为 20,159,757 与 10,923,060 字节）。
   - 390×844 手机上下文：在线首页 `innerWidth = scrollWidth = 390`；载入示例后的题库页同样 390/390，无横向溢出，无 console error。
   - 在线版离线：首次在线加载并等待 Service Worker 接管后开启断网，重新加载首页成功 → 载入示例题库 → 进入顺序练习 → 题卡可见；标题仍为「大学生期末刷刷计划」。截图：`artifacts/screenshots/online-desktop-home.png`、`online-mobile-home.png`、`online-mobile-bank.png`、`online-mobile-setup.png`、`online-mobile-session.png`、`online-offline-practice.png`。
   - 发布权限备注：本地 `gh` 令牌没有 `workflow` scope，不能推送 `.github/workflows`，所以本次没有启用 Actions 自动部署；两份工作流放在 `docs/github-workflows/` 作为可选模板，启用步骤见 README。`main` 的提交历史已用 `git filter-branch` 去除 `.github/workflows` 路径（远端 `main` 树中不再存在该目录），工作树与源码提交保持干净。首版发布时曾用临时本地 CONNECT 代理指定可达的 GitHub IP；v0.1.2 发布时 git-over-HTTPS 线路不可达，改用已认证的 `gh api` + GitHub Git Data API 更新 `gh-pages` 与 `main`，临时文件仅在 `artifacts/` 中，不进入仓库。
-  - **v0.1.2 在线复验（2026-12-27T13:56:49Z，`artifacts/online-report-v012.json`）**：线上 `index.html` 引用 `./assets/index-COpkur3W.js`，标题「大学生期末刷刷计划」，侧栏页脚 `v0.1.2 MIT 开源`。桌面 1440 Edge：首页安装提示卡与侧栏「安装到手机 / 电脑」可见，安装指引标题「在电脑上把刷刷计划装成桌面应用」、3 步；Service Worker scope 为 `https://zenghaozhnb.github.io/final-sprint/`，`ERRORS: []`。Android Chrome UA + 390×844：顶栏「安装」按钮可见，`innerWidth = scrollWidth = 390`，指引命中 `android-chrome`、标题「在 Chrome 里把它装成 App」，未伪造浏览器安装事件时不显示一键安装，`ERRORS: []`。在线接管后断网重载：首页仍显示安装入口与指引，可载入示例、进入顺序练习并看到题卡，`ERRORS: []`。`index.html`、`sw.js`、manifest、192/512 图标、OG 图、示例 Excel、OCR worker/core、中英语言包共 11 项 HEAD 均 200。在线截图：`artifacts/screenshots/online-v012-desktop-home.png`、`online-v012-desktop-guide.png`、`online-v012-mobile-home.png`、`online-v012-mobile-guide.png`、`online-v012-offline-practice.png`。
+  - **v0.1.2 在线复验（历史记录，2026-12-27T13:56:49Z，`artifacts/online-report-v012.json`）**：当时线上 `index.html` 引用 `./assets/index-COpkur3W.js`，标题「大学生期末刷刷计划」，侧栏页脚 `v0.1.2 MIT 开源`。桌面 1440 Edge：首页安装提示卡与侧栏「安装到手机 / 电脑」可见，安装指引标题「在电脑上把刷刷计划装成桌面应用」、3 步；Service Worker scope 为 `https://zenghaozhnb.github.io/final-sprint/`，`ERRORS: []`。Android Chrome UA + 390×844：顶栏「安装」按钮可见，`innerWidth = scrollWidth = 390`，指引命中 `android-chrome`、标题「在 Chrome 里把它装成 App」，未伪造浏览器安装事件时不显示一键安装，`ERRORS: []`。当时在线接管后断网重载：首页仍显示安装入口与指引，可载入示例、进入顺序练习并看到题卡，`ERRORS: []`。`index.html`、`sw.js`、manifest、192/512 图标、OG 图、示例 Excel、OCR worker/core、中英语言包共 11 项 HEAD 均 200。在线截图：`artifacts/screenshots/online-v012-desktop-home.png`、`online-v012-desktop-guide.png`、`online-v012-mobile-home.png`、`online-v012-mobile-guide.png`、`online-v012-offline-practice.png`。
+  - **v0.1.3 在线复验（2026-12-27T14:34:30Z，`artifacts/online-report-v013.json`，日志 `artifacts/online-verify-v013.log`）**：`gh-pages` 发布 `9f5b0c7` 后 Pages build 为 `built`（updated_at `2026-12-27T14:32:03Z`），源码 `main` 为 `71357d1`。线上首页引用 `./assets/index-B8RXBpC1.js` 与 `./assets/index-3nq2DJDX.css`，桌面 1440 Edge 侧栏页脚「v0.1.3 MIT 开源」，安装提示卡可见，Service Worker scope 为 `https://zenghaozhnb.github.io/final-sprint/`，manifest 为 standalone，`ERRORS: []`。Android Chrome UA + 390×844：顶栏「安装」可见，首页 `innerWidth = scrollWidth = 390`；载入示例 → 顺序练习 → 作答路径正常，`body.session-focus-mode = true`，`.mobile-topbar` 与 `.bottom-nav` 计算样式 `display: none`，页面仍为 390/390；初始题卡 top 92 / bottom 506，作答后反馈卡进入视口（top 436 / bottom 645），「下一题」行 top 657 / bottom 722，`ERRORS: []`。在线接管后断网重载：仍为 v0.1.3，可载入示例、进入作答，题卡可见且专注模式壳生效，`ERRORS: []`。`index.html`、`sw.js`、manifest、192/512 图标、OG 图、示例 Excel、OCR worker/core、中英语言包共 11 项 HEAD 均 200。在线截图：`artifacts/screenshots/online-v013-desktop-home.png`、`online-v013-mobile-home.png`、`online-v013-mobile-session.png`、`online-v013-mobile-feedback.png`、`online-v013-offline-practice.png`。
 - **安装入口与分场景指引（v0.1.2，2026-12-27 追加）**：
   - 在首页加入安装提示卡，在桌面侧栏加入「安装到手机 / 电脑」，在手机顶栏加入「安装」入口；`InstallProvider` 监听 `beforeinstallprompt` / `appinstalled` / standalone 显示状态，并按 User-Agent 与触屏信息识别当前环境。
   - `npm test` 新增 `tests/installGuide.test.ts`（9 项，场景识别与文案）；`npm run typecheck` 通过；`npm run build` 成功，当前产物 `dist/assets/index-COpkur3W.js`、`dist/assets/index-DybkECuW.css`、Service Worker precache 25 entries / 2195.21 KiB；`npm run test:e2e` 的 8 组场景全部通过（`e2e-install` 28 项断言，所有场景 `ERRORS: []`）。
@@ -126,7 +127,7 @@
   - 定位：真手机屏幕较矮/较窄，答题时全局移动顶栏和固定底部导航占据/覆盖了操作区；多选题「提交答案」与单选/填空/判断的反馈及「下一题」在首屏之外，用户看不到、点不到而误以为卡住；
   - 修复：仅在 `active session` 的 ≤760px 视口隐藏全局顶栏/底部导航并压缩会话顶栏与题卡；反馈卡出现时自动滚入视口；多选提交条与下一题条（`position: sticky`）始终位于底部可见；答题时发出的 toast 移到顶部避免遮挡；`submitResponse` 改为先用 `gradeAnswer` 乐观显示判分，再落库，失败时回滚本次本地结果；
   - 验证：`npm run typecheck` 通过；`npm test` 92/92 通过（13 文件）；`npm run build` 成功，产物如上表；新的 `e2e-mobile-focus` 覆盖 360×800/320×740，实测无溢出、顶栏与底部导航隐藏、单题反馈 164–173ms、多选反馈 203–235ms（CPU 6×，含点击耗时），反馈/下一题/提交条均在视口内且互不遮挡；人工查看 360×800 与 320×740 截图确认页面干净、题面完整可读、反馈卡与下一题大按钮清晰；最终全量 9 组 E2E 通过；
-  - 说明：本轮修复由同一外部反馈驱动，未拿到用户手机型号、浏览器版本与其真实题库，故“修复已生效”仍待用户刷新线上 v0.1.3 后确认；布局自动化与截图仍为无头 Edge 视口模拟，尚未在实体 Android/iPhone 上复测。
+  - 说明：本轮修复由同一外部反馈驱动，未拿到用户手机型号、浏览器版本与其真实题库；线上 v0.1.3 已部署并通过上述无头 Edge 在线复验，但真实设备上的最终观感与触屏手感仍待用户刷新后确认；布局自动化与截图仍为无头 Edge 视口模拟，尚未在实体 Android/iPhone 上复测。
 
 ## 未自动化覆盖 / 已知边界
 
