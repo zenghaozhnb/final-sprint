@@ -55,6 +55,7 @@ try {
     'e2e-settings',
     'e2e-install',
     'e2e-mobile',
+    'e2e-mobile-focus',
     'e2e-offline',
   ];
   for (const script of scripts) {

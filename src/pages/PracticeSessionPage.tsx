@@ -39,7 +39,7 @@ import {
   readPracticeDefaults,
   resolveKeyAction,
 } from '../lib/answerSettings';
-import { formatAnswer, QUESTION_TYPE_LABEL, RESULT_LABEL } from '../lib/grading';
+import { formatAnswer, gradeAnswer, QUESTION_TYPE_LABEL, RESULT_LABEL } from '../lib/grading';
 import type { AttemptResult, PaperItem, SessionAnswer } from '../types';
 import { ConfirmDialog, EmptyState, PageLoading, ProgressBar } from '../components/ui';
 import { useToast } from '../components/Toast';
@@ -75,6 +75,7 @@ export function PracticeSessionPage() {
   const initializedFor = useRef<string | null>(null);
   const localAnswersRef = useRef<Record<string, SessionAnswer>>({});
   const draftTimer = useRef<number | null>(null);
+  const feedbackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!session || session.status !== 'active') return;
@@ -201,6 +202,18 @@ export function PracticeSessionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoNextPending, busy, session?.id, session?.status, index, item?.id]);
 
+  useEffect(() => {
+    if (!showResult) return;
+    if (typeof window === 'undefined' || !window.matchMedia('(max-width: 760px)').matches) return;
+    // On a phone the feedback lives below the options. Bring it into view as
+    // soon as it appears instead of making the learner guess that they need
+    // to scroll (and never let that scroll feel like a loading delay).
+    const timer = window.setTimeout(() => {
+      feedbackRef.current?.scrollIntoView({ behavior: 'auto', block: 'center' });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [showResult, displayedResult, answer?.rating, session?.id, item?.id]);
+
   if (!data) return <PageLoading />;
   if (!session) {
     return (
@@ -267,6 +280,14 @@ export function PracticeSessionPage() {
   function applyLocalAnswer(itemId: string, next: SessionAnswer): void {
     localAnswersRef.current = { ...localAnswersRef.current, [itemId]: next };
     setLocalAnswers(localAnswersRef.current);
+  }
+
+  function restoreLocalAnswer(itemId: string, previous: SessionAnswer | undefined): void {
+    const next = { ...localAnswersRef.current };
+    if (previous) next[itemId] = previous;
+    else delete next[itemId];
+    localAnswersRef.current = next;
+    setLocalAnswers(next);
   }
 
   function blurActive(): void {
@@ -340,18 +361,35 @@ export function PracticeSessionPage() {
   async function submitResponse(nextResponse: string[]): Promise<void> {
     if (!session || !item || busy || !canAnswer || isDeferred) return;
     if (nextResponse.every((value) => value.trim() === '')) return;
+    const submitItem = item;
+    const submitSnapshot = snapshot;
+    if (!submitSnapshot) return;
+    const wasRecite = isRecite;
+    const previousAnswer = localAnswersRef.current[submitItem.id] ?? session.answers[submitItem.id];
+    const predictedResult = gradeAnswer(submitSnapshot, nextResponse);
+    // Paint the grading result now. The IndexedDB transaction still owns the
+    // durable record, but a slow phone disk must never delay the answer or
+    // make a tap look ignored. If persistence fails we restore the exact
+    // previous answer below and surface the error.
+    applyLocalAnswer(submitItem.id, {
+      ...(previousAnswer ?? {}),
+      response: [...nextResponse],
+      submitted: true,
+      result: predictedResult,
+    });
+    setSelected(nextResponse);
     setBusy(true);
+    blurActive();
     try {
-      if (isRecite) {
-        const submitted = await submitReciteAnswer(session.id, item.id, nextResponse);
-        applyLocalAnswer(item.id, submitted.session.answers[item.id]);
+      if (wasRecite) {
+        const submitted = await submitReciteAnswer(session.id, submitItem.id, nextResponse);
+        applyLocalAnswer(submitItem.id, submitted.session.answers[submitItem.id]);
       } else {
-        const submitted = await submitSessionAnswer(session.id, item.id, nextResponse);
-        applyLocalAnswer(item.id, submitted.session.answers[item.id]);
+        const submitted = await submitSessionAnswer(session.id, submitItem.id, nextResponse);
+        applyLocalAnswer(submitItem.id, submitted.session.answers[submitItem.id]);
       }
-      setSelected(nextResponse);
-      blurActive();
     } catch (error) {
+      restoreLocalAnswer(submitItem.id, previousAnswer);
       toast(error instanceof Error ? error.message : '答案没能提交，请再试一次。', 'error');
     } finally {
       setBusy(false);
@@ -728,7 +766,7 @@ export function PracticeSessionPage() {
         )}
 
         {isRecite && effectiveAnswer?.rating === 'mastered' && !displayedResult ? (
-          <div className="answer-feedback feedback-correct mastery-feedback" role="status">
+          <div className="answer-feedback feedback-correct mastery-feedback" role="status" ref={feedbackRef} data-testid="answer-feedback">
             <div className="feedback-head">
               <span className="feedback-icon">
                 <CheckCircle2 size={23} aria-hidden="true" />
@@ -757,7 +795,7 @@ export function PracticeSessionPage() {
         ) : null}
 
         {showResult && displayedResult ? (
-          <div className={`answer-feedback feedback-${displayedResult}`} role="status">
+          <div className={`answer-feedback feedback-${displayedResult}`} role="status" ref={feedbackRef} data-testid="answer-feedback">
             <div className="feedback-head">
               <span className="feedback-icon">
                 {displayedResult === 'correct' ? (
@@ -843,7 +881,7 @@ export function PracticeSessionPage() {
         ) : null}
 
         {!isDeferred && !showResult ? (
-          <div className="question-actions">
+          <div className={`question-actions${snapshot.type === 'multiple' || snapshot.type === 'blank' ? ' has-submit' : ''}`}>
             <div className="question-actions-note">
               <Keyboard size={16} aria-hidden="true" />
               {snapshot.type === 'single' || snapshot.type === 'judge'

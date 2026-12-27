@@ -39,13 +39,22 @@ function Brand() {
 export function Layout() {
   const location = useLocation();
   const { installed, openGuide } = useInstallUi();
+  // Answering is a focused, single-task flow. On phones we hand the whole
+  // viewport to the session and hide the global navigation (including safe
+  // areas), so nothing can cover the submit button or the answer feedback.
+  const isSessionFocus = /^\/practice\/session\/[^/]+$/.test(location.pathname);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [location.pathname]);
 
+  useEffect(() => {
+    document.body.classList.toggle('session-focus-mode', isSessionFocus);
+    return () => document.body.classList.remove('session-focus-mode');
+  }, [isSessionFocus]);
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${isSessionFocus ? ' is-session-focus' : ''}`}>
       <aside className="sidebar">
         <Brand />
         <div className="sidebar-section-label">学习空间</div>
@@ -87,7 +96,7 @@ export function Layout() {
           </div>
         </div>
         <div className="sidebar-meta">
-          <span>v0.1.2</span>
+          <span>v0.1.3</span>
           <span>MIT 开源</span>
         </div>
       </aside>
