@@ -4,6 +4,9 @@
 
 一个**本地优先、无需注册、可安装、可离线使用**的期末刷题 PWA。导入自己的题库，用键盘或鼠标刷题、背题，自动积累错题次数，再把错题装订成一份新的卷子反复练，直到真正订正。
 
+> **在线使用（电脑或手机）**：<https://zenghaozhnb.github.io/final-sprint/>
+> 公开仓库：<https://github.com/zenghaozhnb/final-sprint> · [手机安装与数据迁移](#在线使用与安装到手机)
+
 [![React](https://img.shields.io/badge/React-19-153f35)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-153f35)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-153f35)](https://vite.dev/)
@@ -17,6 +20,7 @@
 - [它解决什么问题](#它解决什么问题)
 - [功能一览](#功能一览)
 - [界面预览](#界面预览)
+- [在线使用与安装到手机](#在线使用与安装到手机)
 - [本地运行](#本地运行)
 - [从导入到订正：快速上手](#从导入到订正快速上手)
 - [题库格式](#题库格式)
@@ -135,6 +139,16 @@
 
 答题设置界面预览：[desktop-settings.png](docs/screenshots/desktop-settings.png)。
 
+## 在线使用与安装到手机
+
+**在线地址：<https://zenghaozhnb.github.io/final-sprint/>**（GitHub Pages，HTTPS）。
+
+- **Android（Chrome / Edge）**：用浏览器打开上面的地址 → 打开菜单 →「安装应用」或「添加到主屏幕」→ 确认。之后可以像普通 App 一样从桌面图标打开。
+- **iPhone / iPad（Safari）**：用 Safari 打开地址 → 点分享按钮 →「添加到主屏幕」→ 添加。之后从主屏幕图标打开。
+- 在线版首次打开需要联网，用来下载应用外壳与核心资源；成功打开后，首页、练习流程和 Service Worker 预缓存的内容可以离线使用。OCR 的核心文件与中英语言包约 54 MB，第一次真正识别图片或扫描件时才会按需下载并缓存，建议在 Wi-Fi 下首次使用 OCR。
+- **手机和电脑的数据不会自动同步**：每台设备的题库、作答记录和错题本都保存在各自浏览器里。先在电脑打开你平时刷题的固定地址（`http://127.0.0.1:4173/`，或你原先导入题库的那个地址）→「数据与设置」→「导出完整备份（JSON）」，把文件传到手机；手机用在线地址打开 →「数据与设置」→「从备份恢复」，确认替换。电脑与手机访问的地址不同，本来就各有一份独立数据。
+- 手机浏览器在隐私模式或清理站点数据后可能丢失本机题库，记得定期导出完整备份。
+
 ## 本地运行
 
 环境要求：**Node.js 22 或更新版本**（本项目在 Node.js 24 上开发与验证），以及 npm。
@@ -225,14 +239,17 @@ npm run preview   # Vite preview，仅用于开发验证
 
 ## 部署到 GitHub Pages
 
-仓库自带 [.github/workflows/deploy.yml](.github/workflows/deploy.yml)，推送到 `main` 后会自动测试、构建并发布到 GitHub Pages。
-
-1. 在 GitHub 新建仓库并推送本项目（例如仓库名 `final-sprint`）。
-2. 打开仓库 **Settings → Pages → Build and deployment → Source**，选择 **GitHub Actions**。
-3. 推送到 `main`（或在 Actions 页手动运行 **Deploy to GitHub Pages**）。
-4. 部署完成后页面地址通常为 `https://<你的用户名>.github.io/<仓库名>/`。
+当前线上版：<https://zenghaozhnb.github.io/final-sprint/>。它由本仓库的 **`gh-pages` 分支** 直接发布构建产物 `dist/`：仓库 **Settings → Pages → Build and deployment → Source** 当前为 **Deploy from a branch → `gh-pages` → `/ (root)`**。
 
 构建配置使用相对 `base: './'` 和 Hash 路由，因此同一份构建既能放在用户名站点的根路径，也能放在项目子路径。部署到任何静态托管（Cloudflare Pages、Vercel、Netlify 或自己的服务器）也只需发布 `dist/` 目录。应用没有后端与环境变量要求。
+
+这次没有启用 GitHub Actions 自动部署，因为发布账号的本地 `gh` 令牌缺少 GitHub 的 `workflow` scope，GitHub 会拒绝推送 `.github/workflows` 下的文件。两份已准备好的工作流保留为模板：[docs/github-workflows/ci.yml](docs/github-workflows/ci.yml)、[docs/github-workflows/deploy.yml](docs/github-workflows/deploy.yml)。如果以后要启用自动化：
+
+1. 在一个有 `workflow` 权限的环境里（或先执行 `gh auth refresh -h github.com -s workflow`），把这两份模板复制回 `.github/workflows/` 并推送到 `main`；
+2. 打开 **Settings → Pages → Source**，切换为 **GitHub Actions**；
+3. 推送到 `main` 后即可自动测试、构建和部署。
+
+> 从分支持续手动发布：运行 `npm run build` 后，把 `dist/` 中的全部文件（包括 `.nojekyll` 和 `tesseract/`）更新到 `gh-pages` 分支根目录，提交并推送即可；`dist/` 不需要提交到 `main`。
 
 ## 数据、隐私与备份
 
@@ -270,7 +287,7 @@ npm run test:e2e
   6. `e2e-mobile`：390×844 移动视口下逐页检查无横向溢出与作答反馈，并截图。
   7. `e2e-offline`：Service Worker 激活并接管后断网，重新加载首页、载入示例题库并进入作答，确认 PWA 离线核心流程可用。
 
-**E2E 浏览器说明**：脚本自动寻找系统已安装的 Edge/Chrome；也可以通过环境变量 `E2E_BROWSER` 指定可执行文件路径。若机器上没有任何可用浏览器，先执行 `npx playwright install chromium`。`npm run test:e2e` 会在 **4174** 端口启动新的稳定服务器并自动关闭，不会影响你正在使用的 4173 页面（可用 `E2E_PORT` 覆盖）。E2E 截图、导出的测试文件和日志写到 `artifacts/`，已被 Git 忽略。Linux CI 默认只运行单元测试与生产构建（见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）。
+**E2E 浏览器说明**：脚本自动寻找系统已安装的 Edge/Chrome；也可以通过环境变量 `E2E_BROWSER` 指定可执行文件路径。若机器上没有任何可用浏览器，先执行 `npx playwright install chromium`。`npm run test:e2e` 会在 **4174** 端口启动新的稳定服务器并自动关闭，不会影响你正在使用的 4173 页面（可用 `E2E_PORT` 覆盖）。E2E 截图、导出的测试文件和日志写到 `artifacts/`，已被 Git 忽略。公开仓库当前通过发布 `gh-pages` 分支上线，没有启用 GitHub Actions；可选工作流模板见 [docs/github-workflows](docs/github-workflows)。
 
 本轮实际验证的环境、逐项结果、离线/子路径测试与未自动化覆盖项见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
@@ -306,8 +323,8 @@ npm run test:e2e
 │  ├─ superpowers/specs/     # 产品与技术设计说明
 │  ├─ superpowers/plans/     # 实现计划
 │  ├─ VERIFICATION.md        # 本轮测试与验证记录
-│  └─ screenshots/           # README 使用的界面截图
-├─ .github/workflows/        # CI 与 GitHub Pages 部署
+│  ├─ screenshots/           # README 使用的界面截图
+│  └─ github-workflows/      # 可选的 CI / GitHub Pages 工作流模板（当前未启用）
 ├─ 启动刷刷计划.cmd           # 双击：启动/复用稳定服务并打开浏览器
 ├─ 停止刷刷计划.cmd           # 双击：停止稳定服务
 ├─ README.md

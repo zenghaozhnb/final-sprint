@@ -2,7 +2,7 @@
 
 > 验证环境：Windows，Node.js v24.15.0，npm 11.12.1，Microsoft Edge（Chromium）无头模式。日期：2026-12-27。
 >
-> 验证对象：`final-sprint` v0.1.1 生产构建（`npm run build` → `dist/`），以及同日追加的稳定本地服务修复。首版 v0.1.0 的验证记录保留在本文档中，下列数量与结果已更新为当前版本。
+> 验证对象：`final-sprint` v0.1.1 生产构建（`npm run build` → `dist/`），以及同日追加的稳定本地服务修复与 GitHub Pages 在线部署。首版 v0.1.0 的验证记录保留在本文档中，下列数量与结果已更新为当前版本。
 
 ## 结果总览
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 单元测试 | `npm test`（Vitest） | 83 / 83 通过（12 个测试文件） |
 | 类型检查 | `npm run typecheck` | 通过 |
-| 生产构建 | `npm run build` | 通过；`dist/assets/index-C3c3aktu.js` 约 1,068 kB（gzip 337 kB）；Service Worker precache 25 entries / 2172.92 KiB |
+| 生产构建 | `npm run build` | 通过；`dist/assets/index-CaKs7-Nj.js` 约 1,068 kB（gzip 337 kB）；Service Worker precache 25 entries / 2172.92 KiB |
 | 浏览器端到端 | `npm run test:e2e`（自动构建 → 稳定服务器 4174 → 7 组场景，见下） | 全部通过，所有场景 `ERRORS: []` |
 | 稳定本地服务 | `scripts/serve-dist.mjs` + `tests/stableServer.test.ts` | 6 项请求/安全/缓存策略测试通过；E2E 全程经由该服务器运行 |
 | 一键稳定启动 | `启动刷刷计划.cmd` → `/healthz` 与真实浏览器 | 后台 PID 跨调用存活；二次启动复用同一 PID；停止脚本可停止；从其他目录启动成功 |
@@ -18,6 +18,9 @@
 | 全量依赖审计 | `npm audit` | 4 项 moderate，均在构建工具链内；生产运行时 0 项 |
 | 离线 PWA | `e2e-offline.mjs` | Service Worker 激活并接管；断网重载首页、载入示例、进入作答均通过 |
 | 子路径部署 | 本地静态服务器挂载 `/final-sprint/` 后离线重载 | Service Worker scope 为 `/final-sprint/`；离线首页与示例题库均正常 |
+| GitHub Pages 在线站点 | <https://zenghaozhnb.github.io/final-sprint/> | HTTPS 可访问；发布分支 `gh-pages` 至 `c9fd21f`；Pages legacy build 状态 `built`（2026-12-27T11:51:27Z） |
+| 在线版 PWA | 无头 Edge 访问上述 HTTPS 地址 | 标题、桌面/390×844 手机页面正常；Service Worker scope 为 `/final-sprint/`；manifest `standalone`；无 console error |
+| 在线版离线 | 在线加载并接管后断网重载 | 首页重新载入、载入示例、进入顺序练习题卡可见 |
 
 ## 单元测试范围（12 个测试文件，另有 `tests/helpers.ts`）
 
@@ -90,6 +93,13 @@
 - **子路径托管**：用独立静态服务器把 `dist/` 挂在 `http://127.0.0.1:4190/final-sprint/`（模拟 GitHub Pages 项目站点）。首次加载后 Service Worker scope 正确为 `/final-sprint/`；断网重载、载入示例题库均成功。
 - **答题设置视觉检查**：人工查看了桌面与手机「数据与设置」中的答题设置卡、键位监听态、冲突 Toast、默认练习方式/反馈切换、自动下一题提示和设置保存态；确认手机端键位卡为两列、设置说明与按钮清晰可点。
 - **视觉检查**：人工查看了桌面首页、题库、导入预览/完成、练习设置（包括默认背题与自动下一题状态）、作答反馈、背题、结果页、错题本、重组卷详情、数据与设置，以及移动端首页/题库/练习/反馈/错题本等截图；期间发现并修复了移动端题库双列横向溢出、会话页标题重叠、错题筛选原生按钮样式、桌面首页科目卡被压成窄条、手机首页已载入数据时指标卡与功能入口横向溢出等布局问题。最后一轮针对首页载入数据后的布局补充了浏览器回归断言。
+- **GitHub Pages 在线部署（2026-12-27 追加）**：
+  - 公开仓库：<https://github.com/zenghaozhnb/final-sprint>；`gh-pages` 分支以 4 个增量提交发布 `dist/`（`c13dfe8` 应用壳 → `264d81d` OCR worker/core → `2588f81` 中文语言包 → `c9fd21f` 英文语言包，共 32 个文件，约 60.6 MB）。Pages 使用 legacy branch build，Source 为 `gh-pages / (root)`，`https_enforced: true`。
+  - 用无头 Edge 首次访问 `https://zenghaozhnb.github.io/final-sprint/`：标题为「大学生期末刷刷计划」；载入示例后进入题库；进入顺序练习并作答，反馈卡正常显示。
+  - 在线 PWA 检查（`artifacts/online-report.json`）：Service Worker `active`/`activating` 后 scope 为 `https://zenghaozhnb.github.io/final-sprint/`，重新加载后由同一 `sw.js` 接管；manifest 名称「大学生期末刷刷计划」、short_name「期末刷刷」、`display: standalone`、`start_url: ./`、`scope: ./`，列出 192/512/maskable 图标。`index.html`、`sw.js`、manifest、图标、示例 Excel、OCR worker、core 与中英语言包共 11 项资源 HEAD 均返回 200（语言包 Content-Length 为 20,159,757 与 10,923,060 字节）。
+  - 390×844 手机上下文：在线首页 `innerWidth = scrollWidth = 390`；载入示例后的题库页同样 390/390，无横向溢出，无 console error。
+  - 在线版离线：首次在线加载并等待 Service Worker 接管后开启断网，重新加载首页成功 → 载入示例题库 → 进入顺序练习 → 题卡可见；标题仍为「大学生期末刷刷计划」。截图：`artifacts/screenshots/online-desktop-home.png`、`online-mobile-home.png`、`online-mobile-bank.png`、`online-mobile-setup.png`、`online-mobile-session.png`、`online-offline-practice.png`。
+  - 发布权限备注：本地 `gh` 令牌没有 `workflow` scope，不能推送 `.github/workflows`，所以本次没有启用 Actions 自动部署；两份工作流放在 `docs/github-workflows/` 作为可选模板，启用步骤见 README。Git 推送时本机 DNS 对 `github.com` 的解析不可达，使用临时本地 CONNECT 代理指定可达的 GitHub IP 后完成；`gh api` 与 Pages 访问正常。临时代理不会保留在项目中，也不影响使用者。
 
 ## 未自动化覆盖 / 已知边界
 
@@ -100,6 +110,7 @@
 - 打印 / 另存为 PDF 依赖浏览器打印引擎，本轮只验证了打印视图路由与界面（未对系统打印对话框做自动化）。
 - 4 项 moderate 依赖提示位于构建期工具链（`vite-plugin-pwa` 的 `workbox-build` → `glob` / `minimatch`），不随应用发给浏览器；需等待上游兼容升级，未用 `npm audit fix --force` 强行降级。
 - 稳定服务是仅监听 `127.0.0.1` 的本机进程：关机、退出 Windows 用户会话，或在任务管理器结束该 Node 进程后，需要重新双击 `启动刷刷计划.cmd`。它不会随开机自动启动。浏览器数据按来源隔离，访问时不要自行把 `127.0.0.1:4173` 改成 `localhost:4173`。
+- GitHub Pages 在线版是静态托管，只解决"其他设备能打开应用"，不会上传、同步或合并你在各设备浏览器里的题库与记录；跨设备仍需 JSON 完整备份。在线版尚未在实体 iPhone/Android 上验证安装提示、主屏幕图标与系统杀后台行为；本轮只做了无头 Edge 的桌面、390×844 移动视口与离线验证。`github.io` 在部分网络环境可能访问较慢或间歇失败，遇到时可切换网络后重试；本地 `http://127.0.0.1:4173/` 仍是电脑上离线可用的备选入口。公开仓库当前未启用 Actions，在线分支需要维护者手动更新。
 
 ## 复现
 
@@ -114,3 +125,5 @@ npm run stop                     # 或双击 停止刷刷计划.cmd
 ```
 
 `npm run test:e2e` 会先构建，再用稳定服务器在独立端口 **4174** 启动并依次运行 7 组脚本，结束后自动关闭测试服务；不会影响 4173 上正在使用的页面。E2E 截图、下载样例和日志输出到被 Git 忽略的 `artifacts/`。日常使用推荐双击 `启动刷刷计划.cmd`，固定访问 `http://127.0.0.1:4173/`；`npm run preview` 只用于临时开发验证。
+
+在线版地址：<https://zenghaozhnb.github.io/final-sprint/>。发布分支与手动更新方式见 [README「部署到 GitHub Pages」](../README.md#部署到-github-pages)；手机安装与电脑到手机的数据迁移见 [README「在线使用与安装到手机」](../README.md#在线使用与安装到手机)。
