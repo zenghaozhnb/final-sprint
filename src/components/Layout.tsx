@@ -73,7 +73,7 @@ export function Layout() {
           </div>
         </div>
         <div className="sidebar-meta">
-          <span>v0.1.0</span>
+          <span>v0.1.1</span>
           <span>MIT 开源</span>
         </div>
       </aside>

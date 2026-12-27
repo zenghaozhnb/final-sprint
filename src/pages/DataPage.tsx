@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
@@ -7,9 +8,11 @@ import {
   Download,
   FileSpreadsheet,
   HardDrive,
+  Keyboard,
   Minus,
   Plus,
   Printer,
+  RotateCcw,
   ShieldCheck,
   Target,
   Trash2,
@@ -17,12 +20,26 @@ import {
 } from 'lucide-react';
 import { useBankData, liveQuestions } from '../hooks/useBankData';
 import { clearAllData, exportBackup, restoreBackup, setSetting } from '../db/repository';
+import {
+  ANSWER_KEYS_SETTING,
+  OPTION_IDS,
+  PRACTICE_DEFAULTS_SETTING,
+  answerKeyLabel,
+  answerKeysEqual,
+  defaultAnswerKeys,
+  defaultPracticeDefaults,
+  practiceDefaultsEqual,
+  readAnswerKeys,
+  readPracticeDefaults,
+  setAnswerKey,
+} from '../lib/answerSettings';
+import type { AnswerKeys, KeyBindingTarget, PracticeDefaults } from '../lib/answerSettings';
 import { computeOverview } from '../lib/stats';
 import { buildWrongBookWorkbook, wrongBookFileName } from '../lib/export/excel';
 import { downloadBlob } from '../lib/download';
 import { fileTimestamp, formatDateTime } from '../lib/format';
 import type { BackupPayload } from '../types';
-import { ConfirmDialog, PageHeader, PageLoading } from '../components/ui';
+import { ConfirmDialog, PageHeader, PageLoading, Switch } from '../components/ui';
 import { useToast } from '../components/Toast';
 
 function backupSummary(value: BackupPayload) {
@@ -36,6 +53,27 @@ function backupSummary(value: BackupPayload) {
   };
 }
 
+const KEY_BINDING_ROWS: { target: KeyBindingTarget; label: string; testId: string }[] = [
+  ...OPTION_IDS.map((optionId, index) => ({
+    target: { kind: 'option', index } as const,
+    label: `选项 ${optionId}`,
+    testId: `option-${optionId}`,
+  })),
+  { target: { kind: 'submitNext' }, label: '提交 / 下一题', testId: 'submit-next' },
+  { target: { kind: 'uncertain' }, label: '标记不确定', testId: 'uncertain' },
+];
+
+function sameBindingTarget(left: KeyBindingTarget | null, right: KeyBindingTarget): boolean {
+  if (!left || left.kind !== right.kind) return false;
+  if (left.kind === 'option' && right.kind === 'option') return left.index === right.index;
+  return true;
+}
+
+function bindingValue(keys: AnswerKeys, target: KeyBindingTarget): string {
+  if (target.kind === 'option') return keys.optionKeys[target.index] ?? '';
+  return target.kind === 'submitNext' ? keys.submitNext : keys.uncertain;
+}
+
 export function DataPage() {
   const data = useBankData();
   const toast = useToast();
@@ -45,6 +83,18 @@ export function DataPage() {
   const [busy, setBusy] = useState(false);
   const [savingGoal, setSavingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [listening, setListening] = useState<KeyBindingTarget | null>(null);
+  const [keyDraft, setKeyDraft] = useState<AnswerKeys | null>(null);
+  const [defaultsDraft, setDefaultsDraft] = useState<PracticeDefaults | null>(null);
+
+  const storedKeys = readAnswerKeys(data?.settings);
+  const storedDefaults = readPracticeDefaults(data?.settings);
+  const keyDraftValue = keyDraft ?? storedKeys;
+  const defaultsDraftValue = defaultsDraft ?? storedDefaults;
+  const keysDirty = keyDraft !== null && !answerKeysEqual(keyDraft, storedKeys);
+  const defaultsDirty = defaultsDraft !== null && !practiceDefaultsEqual(defaultsDraft, storedDefaults);
+  const settingsDirty = keysDirty || defaultsDirty;
 
   if (!data) return <PageLoading label="正在核对本机数据…" />;
 
@@ -80,6 +130,79 @@ export function DataPage() {
       toast('目标没有保存成功，请稍后再试。', 'error');
     } finally {
       setSavingGoal(false);
+    }
+  }
+
+  function handleBindingKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    target: KeyBindingTarget,
+  ): void {
+    if (!sameBindingTarget(listening, target)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setListening(null);
+      return;
+    }
+    if (event.key === 'Tab') {
+      setListening(null);
+      return;
+    }
+    if (event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      toast('请直接按一个键，不要同时按 Ctrl、Alt 或 ⌘。', 'info');
+      return;
+    }
+    const result = setAnswerKey(keyDraftValue, target, event.key);
+    if (!result.ok) {
+      toast(result.error, 'info');
+      return;
+    }
+    setKeyDraft(result.keys);
+    setListening(null);
+  }
+
+  async function saveAnswerSettings(): Promise<void> {
+    if (savingSettings || !settingsDirty) return;
+    setSavingSettings(true);
+    try {
+      const tasks: Promise<unknown>[] = [];
+      if (keysDirty) tasks.push(setSetting(ANSWER_KEYS_SETTING, keyDraftValue));
+      if (defaultsDirty) tasks.push(setSetting(PRACTICE_DEFAULTS_SETTING, defaultsDraftValue));
+      await Promise.all(tasks);
+      setKeyDraft(keyDraftValue);
+      setDefaultsDraft(defaultsDraftValue);
+      setListening(null);
+      toast('答题设置已保存，下一组练习会按新设置开始。', 'success');
+    } catch {
+      toast('答题设置没有保存成功，请检查浏览器存储空间后再试。', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function restoreAnswerDefaults(): Promise<void> {
+    if (savingSettings) return;
+    setSavingSettings(true);
+    try {
+      const keys = defaultAnswerKeys();
+      const defaults = defaultPracticeDefaults();
+      await Promise.all([
+        setSetting(ANSWER_KEYS_SETTING, keys),
+        setSetting(PRACTICE_DEFAULTS_SETTING, defaults),
+      ]);
+      setKeyDraft(keys);
+      setDefaultsDraft(defaults);
+      setListening(null);
+      toast('答题设置已恢复默认：A–H 选项、Enter 提交、M 标记不确定。', 'success');
+    } catch {
+      toast('默认设置没有恢复成功，请稍后再试。', 'error');
+    } finally {
+      setSavingSettings(false);
     }
   }
 
@@ -153,6 +276,9 @@ export function DataPage() {
     try {
       await restoreBackup(pendingRestore);
       setPendingRestore(null);
+      setKeyDraft(null);
+      setDefaultsDraft(null);
+      setListening(null);
       toast('备份已恢复到这台设备。', 'success');
     } catch (error) {
       toast(error instanceof Error ? error.message : '恢复没有成功，备份文件可能已损坏。', 'error');
@@ -167,6 +293,9 @@ export function DataPage() {
     try {
       await clearAllData();
       setClearOpen(false);
+      setKeyDraft(null);
+      setDefaultsDraft(null);
+      setListening(null);
       toast('所有本机数据已清空，一切重新开始。', 'success');
     } catch {
       toast('清空没有成功，请稍后再试。', 'error');
@@ -321,6 +450,151 @@ export function DataPage() {
                 {savingGoal ? '正在保存…' : '保存目标'}
               </button>
             </div>
+          </div>
+        </section>
+
+        <section className="card data-card data-card-wide answer-settings-card" aria-labelledby="answer-settings-title">
+          <div className="data-card-head answer-settings-head">
+            <div className="data-card-icon data-card-icon-green"><Keyboard size={20} aria-hidden="true" /></div>
+            <div>
+              <div className="eyebrow">YOUR SHORTCUTS</div>
+              <h2 id="answer-settings-title">答题设置</h2>
+              <p>把键盘调成顺手的样子。改好后点保存，下一组练习就会按新键位来。</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm answer-settings-reset"
+              disabled={savingSettings}
+              data-testid="restore-answer-defaults"
+              onClick={() => void restoreAnswerDefaults()}
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+              全部恢复默认
+            </button>
+          </div>
+
+          <div className="answer-settings-grid">
+            <div className="answer-settings-block">
+              <div className="answer-settings-block-head">
+                <h3>作答按键</h3>
+                <p>点一下想改的键，再按新的键。支持单个字母、数字、Enter 或空格；同一个键只能用于一个动作。</p>
+              </div>
+              <div className="keybinding-grid" aria-label="自定义答题按键">
+                {KEY_BINDING_ROWS.map((row) => {
+                  const active = sameBindingTarget(listening, row.target);
+                  const value = bindingValue(keyDraftValue, row.target);
+                  return (
+                    <button
+                      key={row.testId}
+                      type="button"
+                      className={`keybinding${active ? ' is-listening' : ''}`}
+                      aria-pressed={active}
+                      aria-label={`${row.label}：${active ? '等待新按键' : `当前 ${answerKeyLabel(value)}`}`}
+                      data-testid={`keybinding-${row.testId}`}
+                      onClick={() => setListening(active ? null : row.target)}
+                      onBlur={() => {
+                        if (active) setListening(null);
+                      }}
+                      onKeyDown={(event) => handleBindingKeyDown(event, row.target)}
+                    >
+                      <span className="keybinding-label">{row.label}</span>
+                      <kbd className="keybinding-value">{active ? '请按键…' : answerKeyLabel(value)}</kbd>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="answer-settings-note">
+                选项按键不会改动题目原本的 A、B、C… 选项编号。填空题输入时 Enter 始终用于提交；其他按键在非输入状态生效。
+              </p>
+            </div>
+
+            <div className="answer-settings-block">
+              <div className="answer-settings-block-head">
+                <h3>每次开始的默认选择</h3>
+                <p>只是替你预先选好，开始一组前仍然可以临时更换。</p>
+              </div>
+
+              <fieldset className="answer-default-field">
+                <legend>默认练习方式</legend>
+                <div className="answer-default-toggle" role="radiogroup" aria-label="默认练习方式">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={defaultsDraftValue.mode === 'practice'}
+                    className={`answer-default-option${defaultsDraftValue.mode === 'practice' ? ' is-active' : ''}`}
+                    onClick={() => setDefaultsDraft({ ...defaultsDraftValue, mode: 'practice' })}
+                  >
+                    顺序练习
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={defaultsDraftValue.mode === 'recite'}
+                    className={`answer-default-option${defaultsDraftValue.mode === 'recite' ? ' is-active' : ''}`}
+                    onClick={() => setDefaultsDraft({ ...defaultsDraftValue, mode: 'recite' })}
+                  >
+                    背题模式
+                  </button>
+                </div>
+              </fieldset>
+
+              <fieldset className="answer-default-field">
+                <legend>默认反馈节奏（顺序练习）</legend>
+                <div className="answer-default-toggle" role="radiogroup" aria-label="默认反馈节奏">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={defaultsDraftValue.feedback === 'immediate'}
+                    className={`answer-default-option${defaultsDraftValue.feedback === 'immediate' ? ' is-active' : ''}`}
+                    onClick={() => setDefaultsDraft({ ...defaultsDraftValue, feedback: 'immediate' })}
+                  >
+                    即时反馈
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={defaultsDraftValue.feedback === 'deferred'}
+                    className={`answer-default-option${defaultsDraftValue.feedback === 'deferred' ? ' is-active' : ''}`}
+                    onClick={() => setDefaultsDraft({ ...defaultsDraftValue, feedback: 'deferred' })}
+                  >
+                    交卷后统一看
+                  </button>
+                </div>
+                {defaultsDraftValue.mode === 'recite' ? (
+                  <p className="answer-default-note">背题模式总是当场给答案；这里选择的节奏会在你使用顺序练习时生效。</p>
+                ) : null}
+              </fieldset>
+
+              <div className="answer-default-switch">
+                <Switch
+                  checked={defaultsDraftValue.autoNext}
+                  onChange={(checked) => setDefaultsDraft({ ...defaultsDraftValue, autoNext: checked })}
+                  label="答对后自动下一题"
+                  hint="只在顺序练习的即时反馈中生效。完全答对后约 1 秒自动继续；答错、部分正确或交卷后统一看时不会跳题。"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="answer-settings-foot">
+            <span className={`answer-settings-state${settingsDirty && !listening ? ' is-dirty' : ''}`} role="status" aria-live="polite">
+              {savingSettings
+                ? '正在保存设置…'
+                : listening
+                  ? '请按下新的按键，按 Esc 取消'
+                  : settingsDirty
+                    ? '有尚未保存的修改'
+                    : '设置已保存，下一组练习生效'}
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!settingsDirty || savingSettings}
+              data-testid="save-answer-settings"
+              onClick={() => void saveAnswerSettings()}
+            >
+              {savingSettings ? '正在保存…' : '保存设置'}
+            </button>
           </div>
         </section>
 

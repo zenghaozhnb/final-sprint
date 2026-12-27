@@ -316,7 +316,7 @@ export function HomePage() {
                   <BookOpen size={21} aria-hidden="true" />
                 </span>
                 <h3>用顺手的节奏刷题</h3>
-                <p>顺序练习可自己安排反馈节奏；背题每答一题当场看答案。键盘 A/B/C/D 和 Enter 就能完成大部分操作。</p>
+                <p>顺序练习可自己安排反馈节奏，背题每答一题当场看答案。答题按键也能在「数据与设置」里换成自己顺手的一套。</p>
               </div>
               <div className="onboarding-step">
                 <span className="step-number">03</span>

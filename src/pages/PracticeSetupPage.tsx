@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -21,6 +21,7 @@ import {
   startReciteSession,
 } from '../db/repository';
 import { isQuestionGradable } from '../lib/grading';
+import { answerKeyLabel, readAnswerKeys, readPracticeDefaults } from '../lib/answerSettings';
 import type { FeedbackMode } from '../types';
 import { ConfirmDialog, EmptyState, PageHeader, PageLoading, Switch } from '../components/ui';
 import { useToast } from '../components/Toast';
@@ -47,6 +48,15 @@ export function PracticeSetupPage() {
   const [selectedChapters, setSelectedChapters] = useState<Set<string>>(new Set());
   const [starting, setStarting] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const defaultsHydrated = useRef(false);
+
+  useEffect(() => {
+    if (!data || defaultsHydrated.current) return;
+    defaultsHydrated.current = true;
+    const defaults = readPracticeDefaults(data.settings);
+    if (modeParam !== 'practice' && modeParam !== 'recite') setMode(defaults.mode);
+    setFeedback(defaults.feedback);
+  }, [data, modeParam]);
 
   const subjects = data?.subjects ?? [];
   const chapters = useMemo(
@@ -121,6 +131,8 @@ export function PracticeSetupPage() {
   const count = eligible.length;
   const totalInChapters = gradable.filter(inSelectedChapters).length;
   const activeSessions = data.sessions.filter((session) => session.status === 'active');
+  const answerKeys = readAnswerKeys(data.settings);
+  const practiceDefaults = readPracticeDefaults(data.settings);
 
   function toggleChapter(id: string) {
     setSelectedChapters((current) => {
@@ -447,12 +459,18 @@ export function PracticeSetupPage() {
 
           <div className="setup-shortcuts">
             <Keyboard size={15} aria-hidden="true" />
-            <span>作答时可用键盘：A–D 选项 · Enter 提交 / 下一题 · M 标记不确定</span>
+            <span>{`作答时可用键盘：${answerKeys.optionKeys.join('/')} 选项 · ${answerKeyLabel(answerKeys.submitNext)} 提交 / 下一题 · ${answerKeyLabel(answerKeys.uncertain)} 标记不确定`}</span>
           </div>
           {mode === 'recite' ? (
             <div className="setup-shortcuts">
               <Info size={15} aria-hidden="true" />
               <span>单选、判断点选项即出答案；多选、填空提交后判分。「百分百会」在题目旁随时可点。</span>
+            </div>
+          ) : null}
+          {mode === 'practice' && feedback === 'immediate' && practiceDefaults.autoNext ? (
+            <div className="setup-shortcuts">
+              <Info size={15} aria-hidden="true" />
+              <span>已开启「答对后自动下一题」：全部答对后约 1 秒自动继续，答错或部分正确时会停下来。</span>
             </div>
           ) : null}
         </aside>

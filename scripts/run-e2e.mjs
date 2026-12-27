@@ -38,7 +38,7 @@ let exitCode = 0;
 try {
   await waitForServer();
   console.log('\n[3/3] Running browser scenarios...');
-  const scripts = ['e2e-flow', 'e2e-recite', 'e2e-import', 'e2e-data', 'e2e-mobile', 'e2e-offline'];
+  const scripts = ['e2e-flow', 'e2e-recite', 'e2e-import', 'e2e-data', 'e2e-settings', 'e2e-mobile', 'e2e-offline'];
   for (const script of scripts) {
     console.log(`\n=== ${script} ===`);
     const run = spawnSync(process.execPath, [path.join(root, 'scripts', `${script}.mjs`), base], {

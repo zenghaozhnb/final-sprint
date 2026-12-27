@@ -32,6 +32,13 @@ import {
   submitSessionAnswer,
   submitReciteAnswer,
 } from '../db/repository';
+import {
+  answerKeyLabel,
+  keyForOption,
+  readAnswerKeys,
+  readPracticeDefaults,
+  resolveKeyAction,
+} from '../lib/answerSettings';
 import { formatAnswer, QUESTION_TYPE_LABEL, RESULT_LABEL } from '../lib/grading';
 import type { AttemptResult, PaperItem, SessionAnswer } from '../types';
 import { ConfirmDialog, EmptyState, PageLoading, ProgressBar } from '../components/ui';
@@ -47,12 +54,16 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest('button, a, input, textarea, select, [role="button"]'));
 }
 
+const AUTO_NEXT_DELAY_MS = 1100;
+
 export function PracticeSessionPage() {
   const { sessionId } = useParams();
   const data = useBankData();
   const toast = useToast();
   const navigate = useNavigate();
 
+  const answerKeys = readAnswerKeys(data?.settings);
+  const practiceDefaults = readPracticeDefaults(data?.settings);
   const session = data?.sessions.find((candidate) => candidate.id === sessionId);
   const [index, setIndex] = useState<number | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -111,19 +122,39 @@ export function PracticeSessionPage() {
   const showResult = isRecite ? Boolean(answer?.submitted || answer?.rating || answer?.result) : !isDeferred && Boolean(answer?.submitted);
   const canAnswer = Boolean(item && answer?.submitted !== true && answer?.skipped !== true && answer?.rating === undefined);
   const liveQuestion = snapshot ? data?.questions.find((question) => question.id === snapshot.questionId) : undefined;
+  const legacyRatingResult: AttemptResult | undefined =
+    answer?.rating === 'know' ? 'correct' : answer?.rating === 'notKnow' ? 'wrong' : undefined;
+  const displayedResult: AttemptResult | undefined = answer?.result ?? (isRecite ? legacyRatingResult : undefined);
+  const autoNextEnabled = Boolean(
+    practiceDefaults.autoNext && session?.kind === 'practice' && session.feedback === 'immediate',
+  );
+  const autoNextPending = Boolean(autoNextEnabled && showResult && displayedResult === 'correct');
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!session || session.status !== 'active' || !item || !snapshot || index === null) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.repeat) return;
       if (document.querySelector('.modal-backdrop')) return;
       const target = event.target;
       const typing = isTypingTarget(target);
       const interactive = isInteractiveTarget(target);
-      const key = event.key;
-      const lower = key.toLowerCase();
 
-      if (lower === 'm' && !typing) {
+      // A single-line blank field keeps Enter as its submit key, even when the
+      // user has rebound other shortcuts. While typing, all other keys belong
+      // to the input and must never trigger an answer option or a toggle.
+      if (typing) {
+        if (event.key === 'Enter' && target instanceof HTMLInputElement && target.type === 'text') {
+          event.preventDefault();
+          if (!isDeferred && canAnswer) void submitCurrent();
+        }
+        return;
+      }
+
+      const action = resolveKeyAction(answerKeys, event.key);
+      if (!action) return;
+
+      if (action.type === 'uncertain') {
         event.preventDefault();
         void toggleUncertain();
         return;
@@ -131,15 +162,10 @@ export function PracticeSessionPage() {
 
       if (isDeferred) return;
 
-      if (key === 'Enter') {
-        if (typing) {
-          if (target instanceof HTMLInputElement && target.type === 'text') {
-            event.preventDefault();
-            if (canAnswer) void submitCurrent();
-          }
-          return;
-        }
-        if (interactive) return;
+      if (action.type === 'submitNext') {
+        // Enter / Space on a focused button already activate it natively.
+        // Other rebinds must still work while a button happens to hold focus.
+        if (interactive && (event.key === 'Enter' || event.key === ' ')) return;
         if (!canAnswer && (answer?.submitted || answer?.skipped || answer?.rating)) {
           event.preventDefault();
           void nextAfterAnswer();
@@ -150,25 +176,30 @@ export function PracticeSessionPage() {
         return;
       }
 
-      if (typing) return;
-      if (snapshot.type === 'single' || snapshot.type === 'judge' || snapshot.type === 'multiple') {
-        const option = snapshot.options.find((candidate) => candidate.id.toUpperCase() === key.toUpperCase());
-        if (option) {
-          if (snapshot.type === 'single' || snapshot.type === 'judge') {
-            if (canAnswer) {
-              event.preventDefault();
-              void chooseOption(option.id);
-            }
-          } else if (canAnswer) {
-            event.preventDefault();
-            toggleMultiple(option.id);
-          }
-        }
+      const option = snapshot.options[action.index];
+      if (!option || !canAnswer) return;
+      if (snapshot.type === 'multiple') {
+        event.preventDefault();
+        toggleMultiple(option.id);
+      } else if (snapshot.type === 'single' || snapshot.type === 'judge') {
+        event.preventDefault();
+        void chooseOption(option.id);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
+
+  useEffect(() => {
+    if (!session || session.status !== 'active' || index === null || !item || busy) return;
+    if (!autoNextPending) return;
+    const timer = window.setTimeout(() => {
+      void nextAfterAnswer();
+    }, AUTO_NEXT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+    // The timer always calls the nextAfterAnswer from the render that scheduled it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoNextPending, busy, session?.id, session?.status, index, item?.id]);
 
   if (!data) return <PageLoading />;
   if (!session) {
@@ -223,9 +254,6 @@ export function PracticeSessionPage() {
     }
     return !doneForProgress(candidate, i);
   }).length;
-  const legacyRatingResult: AttemptResult | undefined =
-    effectiveAnswer?.rating === 'know' ? 'correct' : effectiveAnswer?.rating === 'notKnow' ? 'wrong' : undefined;
-  const displayedResult: AttemptResult | undefined = effectiveAnswer?.result ?? (isRecite ? legacyRatingResult : undefined);
   const showGradedAnswer = showResult && Boolean(displayedResult);
   const isMastered = Boolean(liveQuestion?.mastered) || effectiveAnswer?.rating === 'mastered';
   const canMasterNow = Boolean(liveQuestion) && (
@@ -583,12 +611,12 @@ export function PracticeSessionPage() {
             className={`uncertain-toggle${liveQuestion?.uncertain ? ' is-active' : ''}`}
             aria-pressed={Boolean(liveQuestion?.uncertain)}
             disabled={!liveQuestion}
-            title={liveQuestion ? '标记为不确定（快捷键 M）' : '原题已经不在题库里'}
+            title={liveQuestion ? `标记为不确定（快捷键 ${answerKeyLabel(answerKeys.uncertain)}）` : '原题已经不在题库里'}
             onClick={() => void toggleUncertain()}
           >
             <Flag size={14} aria-hidden="true" />
             {liveQuestion?.uncertain ? '已标记不确定' : '标记不确定'}
-            <kbd>M</kbd>
+            <kbd>{answerKeyLabel(answerKeys.uncertain)}</kbd>
           </button>
           {!isDeferred && !isMastered ? (
             <button
@@ -652,9 +680,14 @@ export function PracticeSessionPage() {
           </div>
         ) : (
           <div className={`answer-options answer-options-${snapshot.type}`} role={snapshot.type === 'multiple' ? 'group' : 'radiogroup'} aria-label="答案选项">
-            {snapshot.options.map((option) => {
+            {snapshot.options.map((option, optionIndex) => {
               const picked = response.includes(option.id);
               const isCorrectOption = snapshot.answer.includes(option.id);
+              const hotkey = keyForOption(answerKeys, optionIndex);
+              const shortcut = hotkey
+                && (snapshot.type === 'judge' || hotkey.toUpperCase() !== option.id.toUpperCase())
+                ? hotkey
+                : null;
               const classes = ['answer-option'];
               if (picked) classes.push('is-selected');
               if (showGradedAnswer) {
@@ -674,6 +707,11 @@ export function PracticeSessionPage() {
                 >
                   <span className="answer-option-key">{snapshot.type === 'judge' ? (option.id === snapshot.options[0]?.id ? '对' : '错') : option.id}</span>
                   <span className="answer-option-text">{option.text}</span>
+                  {shortcut ? (
+                    <kbd className="answer-option-shortcut" title={`快捷键 ${answerKeyLabel(shortcut)}`}>
+                      {answerKeyLabel(shortcut)}
+                    </kbd>
+                  ) : null}
                   <span className="answer-option-state" aria-hidden="true">
                     {showGradedAnswer && isCorrectOption ? (
                       <Check size={18} />
@@ -810,12 +848,12 @@ export function PracticeSessionPage() {
               <Keyboard size={16} aria-hidden="true" />
               {snapshot.type === 'single' || snapshot.type === 'judge'
                 ? isRecite
-                  ? '点选项或按字母键，直接作答并当场判对错'
-                  : '按选项字母或鼠标点选，直接提交'
+                  ? '点选项或按选项快捷键，直接作答并当场判对错'
+                  : '按选项快捷键或鼠标点选，直接提交'
                 : snapshot.type === 'multiple'
                   ? isRecite
-                    ? '可多选，选好后按 Enter 提交并判对错'
-                    : '可多选，选好后按 Enter 提交'
+                    ? `可多选，选好后按 ${answerKeyLabel(answerKeys.submitNext)} 提交并判对错`
+                    : `可多选，选好后按 ${answerKeyLabel(answerKeys.submitNext)} 提交`
                   : '填好答案后按 Enter 提交'}
             </div>
             <div className="question-actions-buttons">
@@ -834,7 +872,7 @@ export function PracticeSessionPage() {
                 >
                   {busy ? <LoaderCircle size={18} className="spin" aria-hidden="true" /> : null}
                   提交答案
-                  <kbd className="btn-kbd">Enter</kbd>
+                  <kbd className="btn-kbd">{snapshot.type === 'blank' ? 'Enter' : answerKeyLabel(answerKeys.submitNext)}</kbd>
                 </button>
               ) : null}
             </div>
@@ -845,7 +883,9 @@ export function PracticeSessionPage() {
           <div className="question-next-row">
             <span className="question-next-note">
               <Keyboard size={15} aria-hidden="true" />
-              按 Enter 继续
+              {autoNextPending
+                ? '答对了，约 1 秒后自动继续'
+                : `按 ${answerKeyLabel(answerKeys.submitNext)} 继续`}
             </span>
             <button type="button" className="btn btn-primary btn-lg" disabled={busy} data-testid="next-question" onClick={() => void nextAfterAnswer()}>
               {isLast ? '完成并查看结果' : '下一题'}
@@ -883,17 +923,17 @@ export function PracticeSessionPage() {
         {isRecite ? (
           <span>
             <Keyboard size={15} aria-hidden="true" />
-            A–D 作答 · Enter 提交或继续 · M 标记不确定 · 百分百会只影响之后的新练习
+            {`${answerKeys.optionKeys.join('/')} 作答 · ${answerKeyLabel(answerKeys.submitNext)} 提交或继续 · ${answerKeyLabel(answerKeys.uncertain)} 标记不确定 · 百分百会只影响之后的新练习`}
           </span>
         ) : isDeferred ? (
           <span>
             <ArrowLeft size={15} aria-hidden="true" />
-            未作答的题会在交卷时按跳过处理，不会算错，也不计入完成数。
+            {`${answerKeys.optionKeys.join('/')} 选择 · ${answerKeyLabel(answerKeys.uncertain)} 标记不确定 · 未作答的题会在交卷时按跳过处理，不会算错，也不计入完成数。`}
           </span>
         ) : (
           <span>
             <Keyboard size={15} aria-hidden="true" />
-            A–D 选择选项 · Enter 提交或继续 · M 标记不确定 · 进度会在每次操作后自动保存
+            {`${answerKeys.optionKeys.join('/')} 选择选项 · ${answerKeyLabel(answerKeys.submitNext)} 提交或继续 · ${answerKeyLabel(answerKeys.uncertain)} 标记不确定 · 进度会在每次操作后自动保存`}
           </span>
         )}
       </footer>
