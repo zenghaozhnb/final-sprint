@@ -13,7 +13,6 @@ import {
   ListChecks,
   Play,
   RotateCcw,
-  Shuffle,
 } from 'lucide-react';
 import { useBankData } from '../hooks/useBankData';
 import {
@@ -227,7 +226,7 @@ export function PracticeSetupPage() {
               <span className="setup-section-number">02</span>
               <div>
                 <h2>选择方式</h2>
-                <p>想主动作答，还是先看题回忆？</p>
+                <p>想自己安排反馈节奏，还是每答一题当场看结果？</p>
               </div>
             </div>
             <div className="mode-choice-grid" role="radiogroup" aria-label="练习方式">
@@ -261,7 +260,7 @@ export function PracticeSetupPage() {
                 </span>
                 <span className="mode-choice-copy">
                   <strong>背题模式</strong>
-                  <small>先自己回忆，再翻看答案，用「会 / 不会 / 百分百会」自评。</small>
+                  <small>也按真实作答判对错：答对记「会」，答错或部分正确记「不会」，当场给答案。</small>
                 </span>
                 <span className="mode-choice-radio" aria-hidden="true">
                   <span />
@@ -312,7 +311,7 @@ export function PracticeSetupPage() {
             <section className="setup-section setup-recite-note">
               <div className="inline-note">
                 <Info size={17} aria-hidden="true" />
-                背题模式不计入正确率，也不会改变错题的订正状态。自评「不会」会记一次错误并加入错题本。
+                背题模式不计入累计正确率，也不会改变错题的订正状态。按真实作答判对错：答对记「会」；答错或部分正确记「不会」，记一次错误并加入错题本。答题时旁边的「百分百会」只影响之后新开始的练习和背题。
               </div>
             </section>
           )}
@@ -412,7 +411,7 @@ export function PracticeSetupPage() {
             </div>
             <div>
               <dt>反馈方式</dt>
-              <dd>{mode === 'recite' ? '先回忆，再看答案自评' : feedback === 'immediate' ? '每题提交后即时反馈' : '全部作答后统一交卷'}</dd>
+              <dd>{mode === 'recite' ? '每答一题立即判对错并给答案' : feedback === 'immediate' ? '每题提交后即时反馈' : '全部作答后统一交卷'}</dd>
             </div>
             <div>
               <dt>题目顺序</dt>
@@ -452,8 +451,8 @@ export function PracticeSetupPage() {
           </div>
           {mode === 'recite' ? (
             <div className="setup-shortcuts">
-              <Shuffle size={15} aria-hidden="true" style={{ transform: 'rotate(90deg)' }} />
-              <span>背题快捷键：Space 显示答案 · 1 会 · 2 不会 · 3 百分百会</span>
+              <Info size={15} aria-hidden="true" />
+              <span>单选、判断点选项即出答案；多选、填空提交后判分。「百分百会」在题目旁随时可点。</span>
             </div>
           ) : null}
         </aside>

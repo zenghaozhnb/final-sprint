@@ -3,14 +3,12 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Brain,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
-  Eye,
   Flag,
   Keyboard,
   Lightbulb,
@@ -23,17 +21,19 @@ import {
 import { useBankData, settingValue } from '../hooks/useBankData';
 import {
   completeSession,
+  markReciteMastered,
+  overrideReciteAnswer,
   overrideWrongAttempt,
-  rateReciteItem,
-  revealReciteAnswer,
   saveSessionResponse,
+  setQuestionMastered,
   setQuestionUncertain,
   setSessionPosition,
   skipSessionItem,
   submitSessionAnswer,
+  submitReciteAnswer,
 } from '../db/repository';
 import { formatAnswer, QUESTION_TYPE_LABEL, RESULT_LABEL } from '../lib/grading';
-import type { PaperItem, ReciteRating, SessionAnswer } from '../types';
+import type { AttemptResult, PaperItem, SessionAnswer } from '../types';
 import { ConfirmDialog, EmptyState, PageLoading, ProgressBar } from '../components/ui';
 import { useToast } from '../components/Toast';
 
@@ -46,12 +46,6 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return Boolean(target.closest('button, a, input, textarea, select, [role="button"]'));
 }
-
-const RATING_META: Record<ReciteRating, { label: string; hint: string; next: string }> = {
-  know: { label: '会', hint: '记住了，正常通过', next: '1' },
-  notKnow: { label: '不会', hint: '还没记住，加入错题本并记一次错误', next: '2' },
-  mastered: { label: '百分百会', hint: '彻底掌握，之后的练习和背题默认跳过它', next: '3' },
-};
 
 export function PracticeSessionPage() {
   const { sessionId } = useParams();
@@ -113,8 +107,8 @@ export function PracticeSessionPage() {
   const snapshot = item?.snapshot;
   const answer = item ? localAnswers[item.id] ?? session?.answers[item.id] : undefined;
   const isRecite = session?.kind === 'recite';
-  const isDeferred = session ? session.kind === 'paper' || session.feedback === 'deferred' : false;
-  const showResult = !isRecite && !isDeferred && Boolean(answer?.submitted);
+  const isDeferred = session ? session.kind === 'paper' || (session.kind === 'practice' && session.feedback === 'deferred') : false;
+  const showResult = isRecite ? Boolean(answer?.submitted || answer?.rating || answer?.result) : !isDeferred && Boolean(answer?.submitted);
   const canAnswer = Boolean(item && answer?.submitted !== true && answer?.skipped !== true && answer?.rating === undefined);
   const liveQuestion = snapshot ? data?.questions.find((question) => question.id === snapshot.questionId) : undefined;
 
@@ -135,22 +129,6 @@ export function PracticeSessionPage() {
         return;
       }
 
-      if (isRecite) {
-        if (answer?.rating) return;
-        if (!answer?.revealed) {
-          if ((key === ' ' || key === 'Enter') && !interactive) {
-            event.preventDefault();
-            void revealCurrent();
-          }
-          return;
-        }
-        if (key === '1' || key === '2' || key === '3') {
-          event.preventDefault();
-          void rateCurrent(key === '1' ? 'know' : key === '2' ? 'notKnow' : 'mastered');
-        }
-        return;
-      }
-
       if (isDeferred) return;
 
       if (key === 'Enter') {
@@ -162,7 +140,7 @@ export function PracticeSessionPage() {
           return;
         }
         if (interactive) return;
-        if (!canAnswer && (answer?.submitted || answer?.skipped)) {
+        if (!canAnswer && (answer?.submitted || answer?.skipped || answer?.rating)) {
           event.preventDefault();
           void nextAfterAnswer();
         } else if (canAnswer && snapshot.type !== 'single' && snapshot.type !== 'judge') {
@@ -245,7 +223,17 @@ export function PracticeSessionPage() {
     }
     return !doneForProgress(candidate, i);
   }).length;
-  const result = effectiveAnswer?.result ?? 'wrong';
+  const legacyRatingResult: AttemptResult | undefined =
+    effectiveAnswer?.rating === 'know' ? 'correct' : effectiveAnswer?.rating === 'notKnow' ? 'wrong' : undefined;
+  const displayedResult: AttemptResult | undefined = effectiveAnswer?.result ?? (isRecite ? legacyRatingResult : undefined);
+  const showGradedAnswer = showResult && Boolean(displayedResult);
+  const isMastered = Boolean(liveQuestion?.mastered) || effectiveAnswer?.rating === 'mastered';
+  const canMasterNow = Boolean(liveQuestion) && (
+    canAnswer
+    || (isRecite
+      ? effectiveAnswer?.submitted === true && effectiveAnswer.result === 'correct' && effectiveAnswer.rating === 'know'
+      : effectiveAnswer?.result === 'correct')
+  );
   const masteredIntroSeen = settingValue<boolean>(data.settings, 'masteredIntroSeen', false) === true;
 
   function applyLocalAnswer(itemId: string, next: SessionAnswer): void {
@@ -322,12 +310,17 @@ export function PracticeSessionPage() {
   }
 
   async function submitResponse(nextResponse: string[]): Promise<void> {
-    if (!session || !item || busy || !canAnswer || isDeferred || isRecite) return;
+    if (!session || !item || busy || !canAnswer || isDeferred) return;
     if (nextResponse.every((value) => value.trim() === '')) return;
     setBusy(true);
     try {
-      const submitted = await submitSessionAnswer(session.id, item.id, nextResponse);
-      applyLocalAnswer(item.id, submitted.session.answers[item.id]);
+      if (isRecite) {
+        const submitted = await submitReciteAnswer(session.id, item.id, nextResponse);
+        applyLocalAnswer(item.id, submitted.session.answers[item.id]);
+      } else {
+        const submitted = await submitSessionAnswer(session.id, item.id, nextResponse);
+        applyLocalAnswer(item.id, submitted.session.answers[item.id]);
+      }
       setSelected(nextResponse);
       blurActive();
     } catch (error) {
@@ -434,9 +427,18 @@ export function PracticeSessionPage() {
     if (!session || !item || busy) return;
     setBusy(true);
     try {
-      const next = await overrideWrongAttempt(session.id, item.id);
-      applyLocalAnswer(item.id, next.answers[item.id] ?? { ...(answer ?? {}), result: 'correct', overridden: true });
-      toast('已记为答对。这次不会算进错题本，之前的记录也没有被改动。', 'success');
+      if (isRecite) {
+        const next = await overrideReciteAnswer(session.id, item.id);
+        applyLocalAnswer(
+          item.id,
+          next.answers[item.id] ?? { ...(answer ?? {}), rating: 'know', result: 'correct', overridden: true },
+        );
+        toast('已按「我答对了」改为「会」，这次错误已经撤回。', 'success');
+      } else {
+        const next = await overrideWrongAttempt(session.id, item.id);
+        applyLocalAnswer(item.id, next.answers[item.id] ?? { ...(answer ?? {}), result: 'correct', overridden: true });
+        toast('已记为答对。这次不会算进错题本，之前的记录也没有被改动。', 'success');
+      }
     } catch (error) {
       toast(error instanceof Error ? error.message : '没能修改这次判分，请再试一次。', 'error');
     } finally {
@@ -444,37 +446,34 @@ export function PracticeSessionPage() {
     }
   }
 
-  async function revealCurrent(): Promise<void> {
-    if (!session || !item || busy || !isRecite || answer?.revealed) return;
-    setBusy(true);
-    try {
-      const next = await revealReciteAnswer(session.id, item.id);
-      applyLocalAnswer(item.id, next.answers[item.id] ?? { ...(answer ?? {}), revealed: true });
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '没能显示答案，请再试一次。', 'error');
-    } finally {
-      setBusy(false);
+  async function markCurrentMastered(): Promise<void> {
+    if (!session || !item || busy || isDeferred || isMastered) return;
+    if (!liveQuestion) {
+      toast('原题已经不在题库里，无法标为百分百会。', 'info');
+      return;
     }
-  }
-
-  async function rateCurrent(rating: ReciteRating): Promise<void> {
-    if (!session || !item || busy || !isRecite || answer?.rating) return;
+    if (!canMasterNow) {
+      toast(
+        isRecite
+          ? '已经判为「不会」的题不能改成「百分百会」。下一组再把它真正做对，才是真的会。'
+          : '这道题这次没有答对，先不标为百分百会。真正掌握后，可以在题库里手动标记。',
+        'info',
+      );
+      return;
+    }
     setBusy(true);
     try {
-      const next = await rateReciteItem(session.id, item.id, rating);
-      applyLocalAnswer(item.id, next.answers[item.id] ?? { ...(answer ?? {}), revealed: true, rating });
-      if (rating === 'mastered' && !masteredIntroSeen) {
+      if (isRecite) {
+        const next = await markReciteMastered(session.id, item.id);
+        applyLocalAnswer(item.id, next.answers[item.id] ?? { ...(answer ?? {}), rating: 'mastered' });
+      } else {
+        await setQuestionMastered(liveQuestion.id, true);
+      }
+      if (!masteredIntroSeen) {
         toast('已标为「百分百会」。之后的顺序练习和背题会默认跳过它；开始前打开「包含已完全掌握」就能再练。', 'info');
       }
-      if (isLast) {
-        await completeSession(session.id);
-        navigate(`/practice/result/${session.id}`, { replace: true });
-      } else {
-        await setSessionPosition(session.id, currentIndex + 1);
-        setIndex(currentIndex + 1);
-      }
     } catch (error) {
-      toast(error instanceof Error ? error.message : '自评没有记下来，请再试一次。', 'error');
+      toast(error instanceof Error ? error.message : '没能标为百分百会，请再试一次。', 'error');
     } finally {
       setBusy(false);
     }
@@ -573,7 +572,7 @@ export function PracticeSessionPage() {
         <div className="question-meta">
           <span className={`pill pill-type pill-${snapshot.type}`}>{QUESTION_TYPE_LABEL[snapshot.type]}</span>
           {snapshot.chapterName ? <span className="pill pill-plain">{snapshot.chapterName}</span> : null}
-          {liveQuestion?.mastered ? (
+          {isMastered ? (
             <span className="pill pill-mastered">
               <Check size={12} aria-hidden="true" />
               已完全掌握
@@ -591,6 +590,24 @@ export function PracticeSessionPage() {
             {liveQuestion?.uncertain ? '已标记不确定' : '标记不确定'}
             <kbd>M</kbd>
           </button>
+          {!isDeferred && !isMastered ? (
+            <button
+              type="button"
+              className="uncertain-toggle mastery-toggle"
+              disabled={!canMasterNow || busy}
+              title={
+                !liveQuestion
+                  ? '原题已经不在题库里，无法标为百分百会'
+                  : canMasterNow
+                    ? '标为「百分百会」：之后的顺序练习和背题默认跳过它'
+                    : '这道题这次没有答对，不能标为百分百会'
+              }
+              onClick={() => void markCurrentMastered()}
+            >
+              <Check size={14} aria-hidden="true" />
+              百分百会
+            </button>
+          ) : null}
         </div>
 
         <div className="question-body">
@@ -615,7 +632,7 @@ export function PracticeSessionPage() {
                 placeholder="在这里写下答案，多个可接受答案任填其一…"
                 autoComplete="off"
                 spellCheck={false}
-                disabled={!canAnswer || busy || (showResult && answer?.submitted === true)}
+                disabled={!canAnswer || busy || showResult}
                 onChange={(event) => {
                   const value = event.target.value;
                   setBlankValue(value);
@@ -624,10 +641,12 @@ export function PracticeSessionPage() {
                 }}
               />
             </label>
-            {!showResult && !isRecite ? (
+            {!showResult ? (
               <p className="answer-hint-line">
                 <Lightbulb size={15} aria-hidden="true" />
-                忽略前后空格、大小写和全半角差异。多个可接受答案之间用「 / 」分隔显示。
+                {isRecite
+                  ? '按作答结果判对错：答对记为「会」，答错或部分正确记为「不会」。'
+                  : '忽略前后空格、大小写和全半角差异。多个可接受答案之间用「 / 」分隔显示。'}
               </p>
             ) : null}
           </div>
@@ -638,7 +657,7 @@ export function PracticeSessionPage() {
               const isCorrectOption = snapshot.answer.includes(option.id);
               const classes = ['answer-option'];
               if (picked) classes.push('is-selected');
-              if (showResult) {
+              if (showGradedAnswer) {
                 if (isCorrectOption) classes.push('is-correct');
                 if (isCorrectOption && !picked) classes.push('is-missed');
                 if (picked && !isCorrectOption) classes.push('is-wrong');
@@ -656,9 +675,9 @@ export function PracticeSessionPage() {
                   <span className="answer-option-key">{snapshot.type === 'judge' ? (option.id === snapshot.options[0]?.id ? '对' : '错') : option.id}</span>
                   <span className="answer-option-text">{option.text}</span>
                   <span className="answer-option-state" aria-hidden="true">
-                    {showResult && isCorrectOption ? (
+                    {showGradedAnswer && isCorrectOption ? (
                       <Check size={18} />
-                    ) : showResult && picked && !isCorrectOption ? (
+                    ) : showGradedAnswer && picked && !isCorrectOption ? (
                       <X size={18} />
                     ) : picked ? (
                       <span className="answer-option-dot" />
@@ -670,85 +689,40 @@ export function PracticeSessionPage() {
           </div>
         )}
 
-        {isRecite ? (
-          <div className="recite-area">
-            {!effectiveAnswer?.revealed ? (
-              <div className="recite-recall">
-                <div className="recite-recall-icon">
-                  <Brain size={26} aria-hidden="true" />
-                </div>
-                <div>
-                  <strong>先在脑海里把答案想完整</strong>
-                  <p>想好了再翻开答案，印象会更牢。翻开后不作弊，诚实自评就好。</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-lg"
-                  disabled={busy}
-                  data-testid="reveal-answer"
-                  onClick={() => void revealCurrent()}
-                >
-                  <Eye size={19} aria-hidden="true" />
-                  显示答案
-                  <kbd className="btn-kbd">Space</kbd>
-                </button>
+        {isRecite && effectiveAnswer?.rating === 'mastered' && !displayedResult ? (
+          <div className="answer-feedback feedback-correct mastery-feedback" role="status">
+            <div className="feedback-head">
+              <span className="feedback-icon">
+                <CheckCircle2 size={23} aria-hidden="true" />
+              </span>
+              <div>
+                <strong>百分百会</strong>
+                <p>
+                  这道题已标为完全掌握，接下来的顺序练习和背题会默认跳过它；错题本和重组卷照常包含它。
+                </p>
               </div>
-            ) : (
-              <div className="recite-answer-area">
-                <div className="answer-reveal-card">
-                  <span className="answer-reveal-label">
-                    <BookOpen size={16} aria-hidden="true" />
-                    正确答案
-                  </span>
-                  <div className="answer-reveal-text">{correctAnswerText || '（题目缺少参考答案）'}</div>
-                  {snapshot.analysis ? (
-                    <div className="analysis-box">
-                      <span>解析</span>
-                      <p>{snapshot.analysis}</p>
-                    </div>
-                  ) : null}
-                </div>
-                <div className="recite-rate-head">
-                  <strong>现在，诚实地评一下</strong>
-                  <span>背题自评不计入正确率，也不会改变错题订正状态。</span>
-                </div>
-                <div className="recite-rating-buttons">
-                  {(Object.keys(RATING_META) as ReciteRating[]).map((rating) => {
-                    const meta = RATING_META[rating];
-                    return (
-                      <button
-                        key={rating}
-                        type="button"
-                        className={`rating-button rating-${rating}`}
-                        disabled={busy || Boolean(effectiveAnswer?.rating)}
-                        data-testid={`rate-${rating}`}
-                        onClick={() => void rateCurrent(rating)}
-                      >
-                        <span className="rating-key">{meta.next}</span>
-                        <span className="rating-copy">
-                          <strong>{meta.label}</strong>
-                          <small>{meta.hint}</small>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {!masteredIntroSeen ? (
-                  <p className="recite-mastered-note">
-                    <Flag size={14} aria-hidden="true" />
-                    「百分百会」只影响之后新开始的顺序练习和背题，错题本和重组卷照常包含它。以后可以在题库里取消。
-                  </p>
-                ) : null}
+              <span className="feedback-tag">已掌握</span>
+            </div>
+            <div className="feedback-answers">
+              <div>
+                <span>正确答案</span>
+                <strong>{correctAnswerText || '—'}</strong>
               </div>
-            )}
+            </div>
+            {snapshot.analysis ? (
+              <div className="analysis-box">
+                <span>解析</span>
+                <p>{snapshot.analysis}</p>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
-        {showResult && effectiveAnswer?.result ? (
-          <div className={`answer-feedback feedback-${effectiveAnswer.result}`} role="status">
+        {showResult && displayedResult ? (
+          <div className={`answer-feedback feedback-${displayedResult}`} role="status">
             <div className="feedback-head">
               <span className="feedback-icon">
-                {effectiveAnswer.result === 'correct' ? (
+                {displayedResult === 'correct' ? (
                   <CheckCircle2 size={23} aria-hidden="true" />
                 ) : (
                   <XCircle size={23} aria-hidden="true" />
@@ -756,23 +730,41 @@ export function PracticeSessionPage() {
               </span>
               <div>
                 <strong>
-                  {effectiveAnswer.result === 'correct' ? '答对了' : effectiveAnswer.result === 'partial' ? '部分正确' : '这题答错了'}
+                  {isRecite
+                    ? displayedResult === 'correct'
+                      ? '会 · 答对了'
+                      : displayedResult === 'partial'
+                        ? '不会 · 部分正确'
+                        : '不会 · 这题答错了'
+                    : displayedResult === 'correct'
+                      ? '答对了'
+                      : displayedResult === 'partial'
+                        ? '部分正确'
+                        : '这题答错了'}
                 </strong>
                 <p>
-                  {effectiveAnswer.result === 'correct'
-                    ? '这题稳稳拿下。继续下一道。'
-                    : effectiveAnswer.result === 'partial'
-                      ? '选对了一部分，但多选需要全部选对才算全对。已记入错题本。'
-                      : '别急，知道错在哪里就是进步。已记入错题本，错误次数 +1。'}
+                  {isRecite
+                    ? displayedResult === 'correct'
+                      ? '答对了，记为「会」。背题不计入累计正确率，但会记入复习进度。'
+                      : displayedResult === 'partial'
+                        ? '选对了一部分，但多选需要全部选对才算全对。这次记为「不会」，并记入错题本。'
+                        : '这次记为「不会」。已记入错题本，错误次数 +1。订正状态不会被背题改动。'
+                    : displayedResult === 'correct'
+                      ? '这题稳稳拿下。继续下一道。'
+                      : displayedResult === 'partial'
+                        ? '选对了一部分，但多选需要全部选对才算全对。已记入错题本。'
+                        : '别急，知道错在哪里就是进步。已记入错题本，错误次数 +1。'}
                 </p>
               </div>
-              <span className="feedback-tag">{RESULT_LABEL[effectiveAnswer.result]}</span>
+              <span className="feedback-tag">
+                {isRecite ? (displayedResult === 'correct' ? '会' : '不会') : RESULT_LABEL[displayedResult]}
+              </span>
             </div>
             <div className="feedback-answers">
               <div>
                 <span>你的答案</span>
-                <strong className={effectiveAnswer.result === 'correct' ? 'is-good' : 'is-bad'}>
-                  {formatAnswer(snapshot, effectiveAnswer.response ?? []) || '未作答'}
+                <strong className={displayedResult === 'correct' ? 'is-good' : 'is-bad'}>
+                  {formatAnswer(snapshot, effectiveAnswer?.response ?? []) || '未作答'}
                 </strong>
               </div>
               <div>
@@ -786,7 +778,7 @@ export function PracticeSessionPage() {
                 <p>{snapshot.analysis}</p>
               </div>
             ) : null}
-            {snapshot.type === 'blank' && effectiveAnswer.result === 'wrong' && !effectiveAnswer.overridden ? (
+            {snapshot.type === 'blank' && displayedResult === 'wrong' && !effectiveAnswer?.overridden ? (
               <div className="fill-override">
                 <p>你写的答案和参考答案字面不同，但意思其实对？</p>
                 <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void overrideAsCorrect()}>
@@ -795,30 +787,44 @@ export function PracticeSessionPage() {
                 </button>
               </div>
             ) : null}
-            {effectiveAnswer.overridden ? (
+            {effectiveAnswer?.overridden ? (
               <p className="override-note">
                 <CheckCircle2 size={15} aria-hidden="true" />
-                已按「我答对了」记为全对，这次不计入错题本或错误次数。
+                {isRecite
+                  ? '已按「我答对了」改为「会」，这次错误已经撤回。'
+                  : '已按「我答对了」记为全对，这次不计入错题本或错误次数。'}
+              </p>
+            ) : null}
+            {isRecite && displayedResult === 'correct' && effectiveAnswer?.rating === 'mastered' ? (
+              <p className="override-note">
+                <CheckCircle2 size={15} aria-hidden="true" />
+                已同时标为「百分百会」，之后的顺序练习和背题默认跳过这道题。
               </p>
             ) : null}
           </div>
         ) : null}
 
-        {!isRecite && !isDeferred && !showResult ? (
+        {!isDeferred && !showResult ? (
           <div className="question-actions">
             <div className="question-actions-note">
               <Keyboard size={16} aria-hidden="true" />
               {snapshot.type === 'single' || snapshot.type === 'judge'
-                ? '按选项字母或鼠标点选，直接提交'
+                ? isRecite
+                  ? '点选项或按字母键，直接作答并当场判对错'
+                  : '按选项字母或鼠标点选，直接提交'
                 : snapshot.type === 'multiple'
-                  ? '可多选，选好后按 Enter 提交'
+                  ? isRecite
+                    ? '可多选，选好后按 Enter 提交并判对错'
+                    : '可多选，选好后按 Enter 提交'
                   : '填好答案后按 Enter 提交'}
             </div>
             <div className="question-actions-buttons">
-              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void skipCurrent()}>
-                <SkipForward size={16} aria-hidden="true" />
-                暂不做，跳过
-              </button>
+              {!isRecite ? (
+                <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void skipCurrent()}>
+                  <SkipForward size={16} aria-hidden="true" />
+                  暂不做，跳过
+                </button>
+              ) : null}
               {snapshot.type === 'multiple' || snapshot.type === 'blank' ? (
                 <button
                   type="button"
@@ -877,7 +883,7 @@ export function PracticeSessionPage() {
         {isRecite ? (
           <span>
             <Keyboard size={15} aria-hidden="true" />
-            Space 显示答案 · 1 会 · 2 不会 · 3 百分百会 · M 标记不确定
+            A–D 作答 · Enter 提交或继续 · M 标记不确定 · 百分百会只影响之后的新练习
           </span>
         ) : isDeferred ? (
           <span>

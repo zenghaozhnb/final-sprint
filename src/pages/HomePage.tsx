@@ -316,7 +316,7 @@ export function HomePage() {
                   <BookOpen size={21} aria-hidden="true" />
                 </span>
                 <h3>用顺手的节奏刷题</h3>
-                <p>顺序练习或背题模式，键盘 A/B/C/D、Enter、空格就能完成大部分操作。</p>
+                <p>顺序练习可自己安排反馈节奏；背题每答一题当场看答案。键盘 A/B/C/D 和 Enter 就能完成大部分操作。</p>
               </div>
               <div className="onboarding-step">
                 <span className="step-number">03</span>
@@ -336,7 +336,7 @@ export function HomePage() {
                 <Sparkles size={17} aria-hidden="true" />
                 {loadingSample ? '正在准备示例…' : '先载入示例题库看看'}
               </button>
-              <span className="onboarding-note">示例是 16 道高等数学题，随时可以在设置里清空。</span>
+              <span className="onboarding-note">示例是 16 道计算机基础题，随时可以在设置里清空。</span>
             </div>
           </section>
 

@@ -10,15 +10,18 @@ import {
   exportBackup,
   finishDeferredSession,
   loadSampleBank,
+  markReciteMastered,
+  overrideReciteAnswer,
   overrideWrongAttempt,
-  rateReciteItem,
   renamePaper,
   restoreBackup,
   saveSessionResponse,
+  setQuestionMastered,
   softDeleteQuestion,
   startPaperSession,
   startPracticeSession,
   startReciteSession,
+  submitReciteAnswer,
   submitSessionAnswer,
   updateQuestion,
 } from '../src/db/repository';
@@ -78,9 +81,11 @@ describe('即时练习、错题状态与回退', () => {
 
     const recite = await startReciteSession({ subjectId });
     const reciteItem = itemFor(recite, cpu.id);
-    await rateReciteItem(recite.id, reciteItem.id, 'notKnow', 3_000);
+    const answered = await submitReciteAnswer(recite.id, reciteItem.id, ['B'], 3_000);
+    expect(answered.result).toBe('wrong');
     saved = await db.questions.get(cpu.id);
-    expect(saved).toMatchObject({ wrongCount: 2, wrongStatus: 'corrected', lastWrongAnswer: '背题自评：不会' });
+    expect(saved).toMatchObject({ wrongCount: 2, wrongStatus: 'corrected', lastWrongAnswer: 'B' });
+    expect(saved?.lastWrongAt).toBe(3_000);
     expect(await db.attempts.count()).toBe(2);
     expect(await db.reciteEvents.count()).toBe(1);
   });
@@ -149,28 +154,199 @@ describe('统一交卷与自动保存', () => {
   });
 });
 
-describe('背题模式与掌握范围', () => {
-  it('百分百会产生长期掌握标记，仅默认跳过新练习；可取消并重新包含', async () => {
+describe('背题作答、掌握范围与订正回退', () => {
+  it('背题是真实作答：答对记会，答错或部分正确记不会；不写 Attempts，不计累计正确率', async () => {
     const { subjectId, questions } = await sampleSetup();
     const cpu = questions.find((q) => q.stem.includes('CPU'))!;
+    const multiple = questions.find((q) => q.type === 'multiple')!;
+    const judge = questions.find((q) => q.type === 'judge')!;
+    const wrongJudgeOption = judge.options.find((option) => !judge.answer.includes(option.id))!;
     const recite = await startReciteSession({ subjectId });
-    await rateReciteItem(recite.id, itemFor(recite, cpu.id).id, 'mastered', 1_000);
-    expect((await db.questions.get(cpu.id))?.mastered).toBe(true);
-    expect((await db.questions.get(cpu.id))?.wrongStatus).toBe('none');
+
+    const right = await submitReciteAnswer(recite.id, itemFor(recite, cpu.id).id, ['A'], 1_000);
+    expect(right.result).toBe('correct');
+    expect(await db.questions.get(cpu.id)).toMatchObject({
+      wrongCount: 0,
+      wrongStatus: 'none',
+      mastered: false,
+    });
     expect(await db.attempts.count()).toBe(0);
+
+    const partial = await submitReciteAnswer(recite.id, itemFor(recite, multiple.id).id, [multiple.answer[0]], 2_000);
+    expect(partial.result).toBe('partial');
+    expect(await db.questions.get(multiple.id)).toMatchObject({
+      wrongCount: 1,
+      wrongStatus: 'pending',
+      lastWrongAnswer: multiple.answer[0],
+    });
+
+    const wrong = await submitReciteAnswer(recite.id, itemFor(recite, judge.id).id, [wrongJudgeOption.id], 2_500);
+    expect(wrong.result).toBe('wrong');
+    expect(await db.questions.get(judge.id)).toMatchObject({
+      wrongCount: 1,
+      wrongStatus: 'pending',
+      lastWrongAnswer: wrongJudgeOption.id,
+    });
+    expect(await db.attempts.count()).toBe(0);
+
+    const session = await db.sessions.get(recite.id);
+    expect(session?.answers[itemFor(recite, cpu.id).id]).toMatchObject({
+      submitted: true,
+      response: ['A'],
+      result: 'correct',
+      rating: 'know',
+    });
+    expect(session?.answers[itemFor(recite, cpu.id).id].attemptId).toBeUndefined();
+    expect(session?.answers[itemFor(recite, multiple.id).id]).toMatchObject({
+      submitted: true,
+      result: 'partial',
+      rating: 'notKnow',
+    });
+
+    const events = await db.reciteEvents.where('sessionId').equals(recite.id).toArray();
+    expect(events).toHaveLength(3);
+    expect(events.find((event) => event.questionId === cpu.id)).toMatchObject({
+      rating: 'know',
+      result: 'correct',
+      autoResult: 'correct',
+      response: ['A'],
+    });
+    expect(events.find((event) => event.questionId === multiple.id)).toMatchObject({
+      rating: 'notKnow',
+      result: 'partial',
+      autoResult: 'partial',
+    });
+    expect(events.find((event) => event.questionId === judge.id)?.rollback).toBeDefined();
+
+    const overview = computeOverview(
+      await db.questions.toArray(),
+      await db.attempts.toArray(),
+      await db.reciteEvents.toArray(),
+    );
+    expect(overview.accuracy).toBeNull();
+    expect(overview.reviewedQuestions).toBe(3);
+  });
+
+  it('背题答对不把待订正改成已订正，答错也不把已订正改回待订正；真实答对才订正', async () => {
+    const { subjectId } = await sampleSetup();
+    const cpu = (await db.questions.where('subjectId').equals(subjectId).toArray()).find((q) => q.stem.includes('CPU'))!;
+    const practice = await startPracticeSession({ subjectId, feedback: 'immediate' });
+    await submitSessionAnswer(practice.id, itemFor(practice, cpu.id).id, ['B'], 1_000);
+    await completeSession(practice.id, 1_100);
+    expect(await db.questions.get(cpu.id)).toMatchObject({ wrongCount: 1, wrongStatus: 'pending' });
+
+    const firstRecite = await startReciteSession({ subjectId });
+    await submitReciteAnswer(firstRecite.id, itemFor(firstRecite, cpu.id).id, ['A'], 2_000);
+    expect(await db.questions.get(cpu.id)).toMatchObject({ wrongCount: 1, wrongStatus: 'pending' });
+
+    const secondPractice = await startPracticeSession({ subjectId, feedback: 'immediate' });
+    await submitSessionAnswer(secondPractice.id, itemFor(secondPractice, cpu.id).id, ['A'], 2_500);
+    await completeSession(secondPractice.id, 2_600);
+    expect(await db.questions.get(cpu.id)).toMatchObject({ wrongCount: 1, wrongStatus: 'corrected' });
+
+    const secondRecite = await startReciteSession({ subjectId });
+    await submitReciteAnswer(secondRecite.id, itemFor(secondRecite, cpu.id).id, ['B'], 3_000);
+    expect(await db.questions.get(cpu.id)).toMatchObject({ wrongCount: 2, wrongStatus: 'corrected' });
+  });
+
+  it('百分百会：作答前可标记、答对后可升级，仅影响新练习，可取消且答错会取消掌握', async () => {
+    const { subjectId, questions } = await sampleSetup();
+    const cpu = questions.find((q) => q.stem.includes('CPU'))!;
+    const judge = questions.find((q) => q.type === 'judge')!;
+    const wrongJudgeOption = judge.options.find((option) => !judge.answer.includes(option.id))!;
+    const recite = await startReciteSession({ subjectId });
+    const cpuItem = itemFor(recite, cpu.id);
+
+    await submitReciteAnswer(recite.id, cpuItem.id, ['A'], 1_000);
+    await markReciteMastered(recite.id, cpuItem.id, 1_100);
+    expect(await db.questions.get(cpu.id)).toMatchObject({
+      mastered: true,
+      wrongCount: 0,
+      wrongStatus: 'none',
+    });
+    let session = await db.sessions.get(recite.id);
+    expect(session?.answers[cpuItem.id]).toMatchObject({ rating: 'mastered', result: 'correct', submitted: true });
+    let events = await db.reciteEvents.where('questionId').equals(cpu.id).toArray();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ rating: 'mastered', result: 'correct' });
     expect(await db.settings.get('masteredIntroSeen')).toMatchObject({ value: true });
 
-    const defaultSession = await startPracticeSession({ subjectId, feedback: 'immediate' });
-    expect(defaultSession.items.map((i) => i.snapshot.questionId)).not.toContain(cpu.id);
-    const inclusive = await startPracticeSession({ subjectId, feedback: 'immediate', includeMastered: true });
-    expect(inclusive.items.map((i) => i.snapshot.questionId)).toContain(cpu.id);
+    const judgeItem = itemFor(recite, judge.id);
+    await markReciteMastered(recite.id, judgeItem.id, 1_200);
+    session = await db.sessions.get(recite.id);
+    expect(session?.answers[judgeItem.id]).toMatchObject({ rating: 'mastered' });
+    expect(session?.answers[judgeItem.id].result).toBeUndefined();
+    events = await db.reciteEvents.where('questionId').equals(judge.id).toArray();
+    expect(events[0]).toMatchObject({ rating: 'mastered' });
+    expect(events[0].response).toBeUndefined();
 
-    const bank = await db.questions.toArray();
-    const overview = computeOverview(bank, [], await db.reciteEvents.toArray());
-    expect(overview.totalQuestions).toBe(16);
-    expect(overview.masteredCount).toBe(1);
-    expect(overview.accuracy).toBeNull();
-    expect(overview.reviewedQuestions).toBe(1);
+    await expect(markReciteMastered(recite.id, cpuItem.id, 1_250)).resolves.toBeDefined();
+    expect(await db.reciteEvents.where('questionId').equals(cpu.id).count()).toBe(1);
+
+    const defaultSession = await startPracticeSession({ subjectId, feedback: 'immediate' });
+    expect(defaultSession.items.map((item) => item.snapshot.questionId)).not.toContain(cpu.id);
+    expect(defaultSession.items.map((item) => item.snapshot.questionId)).not.toContain(judge.id);
+    const inclusive = await startPracticeSession({ subjectId, feedback: 'immediate', includeMastered: true });
+    expect(inclusive.items.map((item) => item.snapshot.questionId)).toContain(cpu.id);
+    expect(inclusive.items.map((item) => item.snapshot.questionId)).toContain(judge.id);
+
+    const defaultRecite = await startReciteSession({ subjectId });
+    expect(defaultRecite.items.map((item) => item.snapshot.questionId)).not.toContain(cpu.id);
+    const inclusiveRecite = await startReciteSession({ subjectId, includeMastered: true });
+    expect(inclusiveRecite.items.map((item) => item.snapshot.questionId)).toContain(cpu.id);
+
+    await setQuestionMastered(cpu.id, false, 2_000);
+    const afterCancel = await startPracticeSession({ subjectId, feedback: 'immediate' });
+    expect(afterCancel.items.map((item) => item.snapshot.questionId)).toContain(cpu.id);
+
+    await setQuestionMastered(cpu.id, true, 2_500);
+    const retryRecite = await startReciteSession({ subjectId, includeMastered: true });
+    const wrong = await submitReciteAnswer(retryRecite.id, itemFor(retryRecite, cpu.id).id, ['B'], 3_000);
+    expect(wrong.result).toBe('wrong');
+    expect(await db.questions.get(cpu.id)).toMatchObject({
+      mastered: false,
+      wrongCount: 1,
+      wrongStatus: 'pending',
+    });
+  });
+
+  it('背题答错后不能改成百分百会；背题填空题“我答对了”会撤回错误计数并按会记录', async () => {
+    const { subjectId, questions } = await sampleSetup();
+    const cpu = questions.find((q) => q.stem.includes('CPU'))!;
+    const byte = questions.find((q) => q.type === 'blank')!;
+    const recite = await startReciteSession({ subjectId });
+    const cpuItem = itemFor(recite, cpu.id);
+    await submitReciteAnswer(recite.id, cpuItem.id, ['B'], 1_000);
+    await expect(markReciteMastered(recite.id, cpuItem.id, 1_100)).rejects.toThrow('不会');
+
+    const byteItem = itemFor(recite, byte.id);
+    const submitted = await submitReciteAnswer(recite.id, byteItem.id, ['1024'], 2_000);
+    expect(submitted.result).toBe('wrong');
+    expect(await db.questions.get(byte.id)).toMatchObject({ wrongCount: 1, wrongStatus: 'pending' });
+
+    const overridden = await overrideReciteAnswer(recite.id, byteItem.id, 2_100);
+    expect(overridden.answers[byteItem.id]).toMatchObject({
+      result: 'correct',
+      rating: 'know',
+      overridden: true,
+      submitted: true,
+    });
+    const events = await db.reciteEvents.where('sessionId').equals(recite.id).toArray();
+    expect(events.find((event) => event.questionId === byte.id)).toMatchObject({
+      rating: 'know',
+      result: 'correct',
+      autoResult: 'wrong',
+      overridden: true,
+    });
+    expect(events.find((event) => event.questionId === byte.id)?.rollback).toBeDefined();
+    expect(await db.questions.get(byte.id)).toMatchObject({
+      wrongCount: 0,
+      wrongStatus: 'none',
+      mastered: false,
+    });
+    expect((await db.questions.get(byte.id))?.lastWrongAnswer).toBeUndefined();
+    expect(await db.attempts.count()).toBe(0);
+    await expect(overrideReciteAnswer(recite.id, byteItem.id, 2_200)).rejects.toThrow('已经判为正确');
   });
 });
 

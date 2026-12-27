@@ -71,6 +71,12 @@ export interface ReciteEvent {
   chapterId?: string | null;
   sessionId?: string;
   rating: ReciteRating;
+  /** The actual response for answer-based recite events. Legacy self-ratings omit it. */
+  response?: string[];
+  result?: AttemptResult;
+  autoResult?: AttemptResult;
+  overridden?: boolean;
+  rollback?: AttemptRollback;
   createdAt: number;
 }
 
@@ -130,6 +136,9 @@ export interface SessionAnswer {
   attemptId?: string;
   overridden?: boolean;
   rating?: ReciteRating;
+  /** Exact recount event produced by answer-based recite (kept for “我答对了”). */
+  reciteEventId?: string;
+  /** Only present on old self-rated recite sessions. */
   revealed?: boolean;
 }
 

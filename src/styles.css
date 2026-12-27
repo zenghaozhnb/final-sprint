@@ -2478,8 +2478,8 @@ svg {
 
 .subject-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
-  gap: 9px;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
 }
 
 .color-swatches {
@@ -9614,6 +9614,138 @@ svg {
   .question-bank-page .bank-question-list {
     max-height: none;
     overflow: visible;
+  }
+}
+
+/* 结果页四格统计：数字与标签拉开一点，扫读更清楚。 */
+.result-metric {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+}
+
+.result-metric-icon {
+  grid-row: 1;
+}
+
+.result-metric > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  min-width: 0;
+}
+
+.result-metric > div strong {
+  font-family: var(--font-serif);
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.result-metric > div span {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.result-metric > small {
+  grid-column: 1 / -1;
+  margin-top: 5px;
+  line-height: 1.6;
+}
+
+@media (max-width: 760px) {
+  .result-metric > div strong {
+    font-size: 24px;
+  }
+
+  .result-metric > div span {
+    font-size: 11.5px;
+  }
+}
+
+/* 背题即时判分 · 题目旁的百分百会 */
+.mastery-toggle {
+  margin-left: 0;
+  border-color: var(--pine-200);
+  background: var(--pine-50);
+  color: var(--pine-800);
+}
+
+.mastery-toggle:hover:not(:disabled) {
+  border-color: var(--pine-600);
+  background: #dcefe4;
+  color: var(--pine-900);
+}
+
+.mastery-toggle:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+
+.mastery-toggle:disabled:hover {
+  border-color: var(--pine-200);
+  background: var(--pine-50);
+  color: var(--pine-800);
+}
+
+.pill-mastered svg {
+  flex: none;
+}
+
+.mastery-feedback .feedback-head {
+  align-items: flex-start;
+}
+
+.mastery-feedback .feedback-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.mastery-feedback .feedback-head strong {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.mastery-feedback .feedback-head p {
+  margin-top: 2px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.mastery-feedback .analysis-box {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+@media (max-width: 760px) {
+  .home-duo {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .feature-card {
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .home-page .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .home-page .metric {
+    padding: 13px 14px;
+  }
+
+  .home-page .metric-value {
+    font-size: 26px;
   }
 }
 

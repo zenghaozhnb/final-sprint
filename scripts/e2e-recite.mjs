@@ -1,6 +1,7 @@
 import { launchE2EBrowser } from './browser.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+
 const base = process.argv[2] || 'http://127.0.0.1:4173';
 const out = path.resolve('artifacts/screenshots');
 fs.mkdirSync(out, { recursive: true });
@@ -10,62 +11,122 @@ const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push(e.message));
 const pause = (ms = 450) => page.waitForTimeout(ms);
-const shot = async (name) => { await page.screenshot({ path: path.join(out, name), fullPage: true }); console.log('SHOT', name); };
-const visibleButtons = () => page.getByRole('button').evaluateAll((els) => els.filter((el) => el.offsetParent !== null).map((el) => (el.innerText || '').trim().replace(/\n/g, ' ')).filter(Boolean));
+const flat = (s) => s.replace(/\s+/g, ' ').trim();
+const mainText = async () => flat(await page.locator('.app-main').innerText());
+const cardText = async () => flat(await page.locator('.question-card').innerText());
+const shot = async (name) => { await page.screenshot({ path: path.join(out, name), fullPage: true }); console.log('SCREENSHOT', name); };
+const assert = (condition, message) => { if (!condition) throw new Error(`ASSERT: ${message}`); console.log('  ok:', message); };
+const next = async () => { await page.keyboard.press('Enter'); await pause(600); };
 
 await page.goto(`${base}/#/`, { waitUntil: 'networkidle' });
 await page.getByRole('button', { name: '先载入示例题库看看' }).click();
 await pause(700);
 await page.goto(`${base}/#/practice`, { waitUntil: 'networkidle' });
 await page.getByRole('button', { name: '清空' }).click();
-await page.getByRole('button', { name: /数据结构\s*4/ }).click();
+await page.getByRole('button', { name: /计算机基础\s*[34]/ }).click();
 await page.getByText('背题模式', { exact: true }).click();
 await pause(250);
-console.log('SETUP BUTTONS:', await visibleButtons());
+const setupCopy = await mainText();
+assert(setupCopy.includes('每答一题立即判对错并给答案'), '背题设置明确为每题立即判分');
 await page.locator('.setup-summary .btn').last().click();
-await pause(650);
-console.log('RECITE Q1:\n', (await page.locator('.question-card').innerText()).replace(/\n{2,}/g, ' | ').slice(0, 500));
-await shot('flow-recite-before.png');
-await page.keyboard.press('Space');
-await pause(600);
-console.log('AFTER SPACE:\n', (await page.locator('.question-card').innerText()).replace(/\n{2,}/g, ' | ').slice(-800));
-await shot('flow-recite-reveal.png');
-await page.keyboard.press('3');
-await pause(700);
-console.log('AFTER 3 URL:', page.url());
-console.log('AFTER 3 BODY END:\n', (await page.locator('body').innerText()).slice(-1000));
-console.log('AFTER 3 VISIBLE BUTTONS:', await visibleButtons());
-await shot('flow-recite-after-mastered.png');
-const dismiss = page.getByRole('button', { name: /知道|明白|好|继续|开始/ }).filter({ hasNotText: /下一题|会|不会/ });
-const dialogs = await page.locator('[role="dialog"], .modal').count();
-if (dialogs > 0) {
-  const btn = page.locator('[role="dialog"] button, .modal button').last();
-  console.log('DIALOG BUTTON:', (await btn.innerText()).trim());
-  await btn.click();
-  await pause(500);
-}
-console.log('NEXT Q:\n', (await page.locator('.question-card').innerText()).replace(/\n{2,}/g, ' | ').slice(0, 430));
-// Q2: press Space to reveal, then rate 2 (notKnow) => wrong book + error count
-await page.keyboard.press('Space');
-await pause(450);
-await page.keyboard.press('2');
-await pause(550);
-console.log('AFTER Q2 RATE URL:', page.url());
-if (page.url().includes('/practice/session/')) {
-  console.log('Q3 HEAD:', (await page.locator('.question-card').innerText()).split('\n').slice(0, 12).join(' | '));
-  await page.keyboard.press('Space'); await pause(350); await page.keyboard.press('1'); await pause(450);
-  if (page.url().includes('/practice/session/')) {
-    console.log('Q4 HEAD:', (await page.locator('.question-card').innerText()).split('\n').slice(0, 12).join(' | '));
-    await page.keyboard.press('Space'); await pause(350); await page.keyboard.press('1'); await pause(800);
-  }
-}
-console.log('AFTER RECITE URL:', page.url());
-console.log('RECITE RESULT:\n', (await page.locator('.app-main').innerText()).replace(/\n{2,}/g, '\n').slice(0, 1500));
-await shot('flow-recite-result.png');
-await page.goto(`${base}/#/practice`, { waitUntil: 'networkidle' });
+await page.locator('.question-card').waitFor();
 await pause(500);
-console.log('SETUP AFTER MASTERED:\n', (await page.locator('.app-main').innerText()).replace(/\n{2,}/g, '\n').slice(0, 1300));
-console.log('SETUP AFTER BUTTONS:', await visibleButtons());
-console.log('ERRORS:', JSON.stringify(errors));
+
+console.log('Q1: 单选点选即判，不先露答案');
+await page.keyboard.press('Space');
+await pause(350);
+assert((await page.locator('.question-card .answer-feedback').count()) === 0, '背题按空格不会提前翻出答案');
+assert((await page.locator('.answer-option.is-correct').count()) === 0, '作答前不标出正确选项');
+assert(!(await cardText()).includes('1 会') && !(await page.getByRole('button', { name: /^不会$/ }).count()), '不再出现自评「会 / 不会」按钮');
+await page.locator('.answer-option').filter({ hasText: '内存储器' }).click();
+await pause(650);
+let text = await cardText();
+assert(text.includes('不会 · 这题答错了'), '单选点错选项后立即显示「不会 · 这题答错了」');
+assert(text.includes('正确答案 A 中央处理器') || (text.includes('正确答案') && text.includes('中央处理器')), '作答后当场显示正确答案');
+assert(await page.locator('.mastery-toggle').isDisabled(), '答错的题本轮不能升级为百分百会');
+assert((await page.locator('.answer-feedback').count()) === 1, '提交后出现一张判分卡');
+await shot('flow-recite-q1-wrong.png');
+await next();
+
+console.log('Q2: 填空答错 → 自动记不会、进错题本');
+text = await cardText();
+assert(text.includes('1 个字节'), '进入第二题（填空）');
+await page.locator('.blank-answer-input').fill('7');
+await next();
+text = await cardText();
+assert(text.includes('不会 · 这题答错了'), '填空答错自动记为「不会」');
+assert(/正确答案\s*8/.test(text), '显示填空正确答案 8');
+assert((await page.locator('.mastery-toggle').count()) === 1 && await page.locator('.mastery-toggle').isDisabled(), '答错后不能把本题标成百分百会');
+await next();
+
+console.log('Q3: 填空答对 → 自动记会；旁边可点百分百会');
+text = await cardText();
+assert(text.includes('二进制数 1010'), '进入第三题（填空）');
+await page.locator('.blank-answer-input').fill('10');
+await next();
+text = await cardText();
+assert(text.includes('会 · 答对了'), '填空答对自动记为「会」');
+assert(/正确答案\s*10/.test(text), '显示正确答案 10');
+assert((await page.locator('.mastery-toggle').count()) === 1 && !(await page.locator('.mastery-toggle').isDisabled()), '答对后「百分百会」按钮可用');
+await page.locator('.mastery-toggle').click();
+await pause(750);
+text = await cardText();
+assert(text.includes('已完全掌握') && text.includes('百分百会'), '点击后出现「已完全掌握 / 百分百会」标记');
+assert(text.includes('已同时标为「百分百会」'), '旁注说明已同时升级为百分百会');
+assert((await page.locator('.mastery-toggle').count()) === 0, '已掌握后不再重复显示按钮');
+assert(text.includes('会 · 答对了'), '升级掌握不会改写这次「会」的判分');
+await shot('flow-recite-correct-mastery.png');
+await next();
+
+console.log('Q4: 判断题点选即判');
+text = await cardText();
+assert(text.includes('一个算法至少应该有一个输出'), '进入第四题（判断）');
+await page.locator('.answer-option').filter({ hasText: '正确' }).first().click();
+await pause(650);
+text = await cardText();
+assert(text.includes('会 · 答对了'), '判断点正确选项后立即判「会」');
+await next();
+await page.locator('.result-page').waitFor();
+await pause(400);
+
+console.log('背题结果页: 计进度、不计入累计正确率、不出现自评');
+const resultText = await mainText();
+assert(resultText.includes('这一轮，背完了。'), '背题结果页正常出现');
+assert(resultText.includes('本轮已处理题数 · 不计入累计正确率'), '结果页明确背题不计累计正确率');
+assert((await page.getByRole('img', { name: '完成 4 / 4 题' }).count()) === 1, '环形图统计已处理题数 4 / 4');
+const metric = async (label) => (await page.locator('.result-metric').filter({ hasText: label }).locator('strong').innerText()).trim();
+assert((await metric('会 · 答对')) === '2', '会 · 答对 = 2（由作答自动判定）');
+assert((await metric('不会 · 部分正确')) === '0', '不会 · 部分正确 = 0');
+assert((await metric('不会 · 答错')) === '2', '不会 · 答错 = 2');
+assert((await metric('百分百会')) === '1', '百分百会 = 1（独立掌握标记）');
+assert((await page.locator('.result-review .pill-mastered').count()) === 1, '逐题回顾单独标出百分百会');
+assert(resultText.includes('你确认这次答对了') === false, '没有使用人工改成对的 override');
+await shot('flow-recite-result.png');
+
+console.log('错题本: 两道不会自动入本，仍为待订正');
+await page.goto(`${base}/#/wrong`, { waitUntil: 'networkidle' });
+await pause(700);
+const wrongText = await mainText();
+assert(wrongText.includes('共 2 道错题'), '错题本恰有 2 道由背题产生的错题');
+assert(wrongText.includes('其中 2 道待订正，0 道已经订正'), '背题不改写订正状态，新错题均为待订正');
+assert(wrongText.includes('计算机中，CPU 的中文名称是什么') && wrongText.includes('1 个字节'), '两道答错题均已加入错题本');
+await shot('flow-recite-wrongbook.png');
+
+console.log('开始新背题: 默认跳过百分百会，可手动包含');
+await page.goto(`${base}/#/practice`, { waitUntil: 'networkidle' });
+await page.getByRole('button', { name: '清空' }).click();
+await page.getByRole('button', { name: /计算机基础\s*[34]/ }).click();
+await page.getByText('背题模式', { exact: true }).click();
+await pause(300);
+assert((await page.locator('.setup-count strong').innerText()).trim() === '3', '默认只组 3 题，跳过已标百分百会的题');
+assert((await mainText()).includes('跳过 1 道'), '配置摘要提示跳过 1 道');
+await shot('flow-recite-setup-skip.png');
+await page.getByText('包含已完全掌握', { exact: true }).click();
+await pause(350);
+assert((await page.locator('.setup-count strong').innerText()).trim() === '4', '打开「包含已完全掌握」后恢复为 4 题');
+assert((await mainText()).includes('包含在组内'), '配置摘要显示包含在组内');
+await shot('flow-recite-setup-include.png');
+
+console.log('CLEANUP previous session state untouched; console errors:', JSON.stringify(errors));
 await browser.close();
 if (errors.length) process.exitCode = 1;

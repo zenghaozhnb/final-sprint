@@ -13,7 +13,6 @@ import type {
   QuestionSnapshot,
   QuestionType,
   ReciteEvent,
-  ReciteRating,
   StudySession,
   Subject,
   SessionAnswer,
@@ -21,7 +20,7 @@ import type {
 import { db } from './db';
 import { validateBackupPayload } from '../lib/backup';
 import { formatAnswer, gradeAnswer, isQuestionGradable } from '../lib/grading';
-import { applyAttemptOutcome, applyReciteRating, revertAttemptOutcome } from '../lib/questionState';
+import { applyAttemptOutcome, applyReciteMastery, applyReciteOutcome, revertAttemptOutcome } from '../lib/questionState';
 import { selectPracticeQuestions, selectWrongQuestions } from '../lib/selection';
 import { localDateKey } from '../lib/stats';
 import { SAMPLE_BANK, SAMPLE_SUBJECT_NAME } from '../data/sample';
@@ -598,7 +597,7 @@ export async function submitSessionAnswer(
     const session = await db.sessions.get(sessionId);
     if (!session) throw new Error('练习记录不存在。');
     if (session.status !== 'active') throw new Error('这次练习已经结束了。');
-    if (session.kind === 'recite') throw new Error('背题模式不支持直接判分。');
+    if (session.kind === 'recite') throw new Error('背题模式请直接作答，答对记为「会」，答错记为「不会」。');
     if (session.feedback === 'deferred') throw new Error('当前是统一交卷模式，请点击“交卷”统一判分。');
     const item = session.items.find((candidate) => candidate.id === itemId);
     if (!item) throw new Error('找不到这道题。');
@@ -651,7 +650,7 @@ export async function skipSessionItem(sessionId: string, itemId: string, now = D
     const session = await db.sessions.get(sessionId);
     if (!session) throw new Error('练习记录不存在。');
     if (session.status !== 'active') return session;
-    if (session.kind === 'recite') throw new Error('背题模式请使用“不会”或“会”自评。');
+    if (session.kind === 'recite') throw new Error('背题模式不使用跳过。');
     const item = session.items.find((candidate) => candidate.id === itemId);
     if (!item) throw new Error('找不到这道题。');
     const previous = session.answers[itemId];
@@ -770,60 +769,183 @@ export async function overrideWrongAttempt(
 // Sessions: recitation
 // ---------------------------------------------------------------------------
 
-export async function revealReciteAnswer(sessionId: string, itemId: string, now = Date.now()): Promise<StudySession> {
-  const session = await db.sessions.get(sessionId);
-  if (!session) throw new Error('背题记录不存在。');
-  if (session.kind !== 'recite') throw new Error('只有背题模式可以揭示答案。');
-  if (session.status !== 'active') return session;
-  const previous = session.answers[itemId];
-  if (previous?.rating) return session;
-  const next: StudySession = {
-    ...session,
-    answers: { ...session.answers, [itemId]: { ...previous, revealed: true } },
-    updatedAt: now,
-  };
-  await db.sessions.put(next);
-  return next;
+export interface SubmitReciteResult {
+  session: StudySession;
+  event: ReciteEvent;
+  result: AttemptResult;
 }
 
-export async function rateReciteItem(
+/**
+ * Answer-based recite: a real, immediately graded response. It writes a
+ * ReciteEvent instead of an Attempt, so it never affects cumulative accuracy.
+ * Correct = “会”; wrong or partial = “不会” (one wrong event, correction state
+ * is never flipped back).
+ */
+export async function submitReciteAnswer(
   sessionId: string,
   itemId: string,
-  rating: ReciteRating,
+  response: string[],
   now = Date.now(),
-): Promise<StudySession> {
-  return db.transaction('rw', db.sessions, db.questions, db.reciteEvents, db.settings, async () => {
+): Promise<SubmitReciteResult> {
+  return db.transaction('rw', db.sessions, db.questions, db.reciteEvents, async () => {
     const session = await db.sessions.get(sessionId);
     if (!session) throw new Error('背题记录不存在。');
-    if (session.kind !== 'recite') throw new Error('只有背题模式可以自评。');
+    if (session.kind !== 'recite') throw new Error('只有背题模式可以使用背题作答。');
     if (session.status !== 'active') throw new Error('这次背题已经结束了。');
     const item = session.items.find((candidate) => candidate.id === itemId);
     if (!item) throw new Error('找不到这道题。');
     const previous = session.answers[itemId];
-    if (previous?.rating) throw new Error('这道题已经自评过了。');
+    if (previous?.submitted || previous?.skipped || previous?.rating) throw new Error('这道题已经作答过了。');
+    if (!meaningfulResponse(item.snapshot, response)) throw new Error('请先作答再提交。');
 
-    const original = await db.questions.get(item.snapshot.questionId);
+    const snapshot = item.snapshot;
+    const result = gradeAnswer(snapshot, response);
+    const rating = result === 'correct' ? 'know' : 'notKnow';
+    const responseText = formatAnswer(snapshot, response);
+    const original = await db.questions.get(snapshot.questionId);
+    let rollback: ReciteEvent['rollback'];
     if (original) {
-      await db.questions.put(applyReciteRating(original, rating, now));
+      // Keep the stored wrong answer in the same raw signature form as a real
+      // practice attempt; the event and review screens keep the readable text.
+      const outcome = applyReciteOutcome(original, result, { now, responseText: response.join('、') });
+      rollback = outcome.rollback;
+      await db.questions.put(outcome.question);
     }
+
     const event: ReciteEvent = {
       id: uid('recite'),
-      questionId: item.snapshot.questionId,
-      subjectId: item.snapshot.subjectId,
-      chapterId: item.snapshot.chapterId,
+      questionId: snapshot.questionId,
+      subjectId: snapshot.subjectId,
+      chapterId: snapshot.chapterId,
       sessionId: session.id,
       rating,
+      response: [...response],
+      result,
+      autoResult: result,
+      ...(rollback ? { rollback } : {}),
       createdAt: now,
     };
     await db.reciteEvents.put(event);
-    const answer: SessionAnswer = { ...previous, revealed: true, rating };
+    const answer: SessionAnswer = {
+      ...previous,
+      response: [...response],
+      submitted: true,
+      result,
+      autoResult: result,
+      rating,
+      reciteEventId: event.id,
+    };
     const next: StudySession = {
       ...session,
       answers: { ...session.answers, [itemId]: answer },
       updatedAt: now,
     };
     await db.sessions.put(next);
-    if (rating === 'mastered') await db.settings.put({ key: 'masteredIntroSeen', value: true });
+    return { session: next, event, result };
+  });
+}
+
+/**
+ * “百分百会” beside the question: mark before answering, or upgrade a question
+ * already answered correctly. A question graded “不会” cannot be promoted in the
+ * same review. Mastery only filters new practice/recite sessions.
+ */
+export async function markReciteMastered(sessionId: string, itemId: string, now = Date.now()): Promise<StudySession> {
+  return db.transaction('rw', db.sessions, db.questions, db.reciteEvents, db.settings, async () => {
+    const session = await db.sessions.get(sessionId);
+    if (!session) throw new Error('背题记录不存在。');
+    if (session.kind !== 'recite') throw new Error('只有背题模式可以标记百分百会。');
+    if (session.status !== 'active') throw new Error('这次背题已经结束了。');
+    const item = session.items.find((candidate) => candidate.id === itemId);
+    if (!item) throw new Error('找不到这道题。');
+    const previous = session.answers[itemId];
+    if (previous?.rating === 'mastered') return session;
+    const canUpgrade = previous?.submitted === true && previous?.result === 'correct' && previous?.rating === 'know';
+    if (previous?.skipped || (previous?.rating && !canUpgrade) || (previous?.submitted && !canUpgrade)) {
+      throw new Error('已经判为「不会」的题不能改成「百分百会」。');
+    }
+
+    let existingEvent: ReciteEvent | undefined;
+    if (canUpgrade) {
+      if (previous?.reciteEventId) existingEvent = await db.reciteEvents.get(previous.reciteEventId);
+      if (!existingEvent) {
+        const sessionEvents = await db.reciteEvents.where('sessionId').equals(session.id).toArray();
+        existingEvent = sessionEvents.find((event) => event.questionId === item.snapshot.questionId);
+      }
+      if (!existingEvent) throw new Error('找不到这道题的背题记录，暂时不能升级为百分百会。');
+    }
+
+    const original = await db.questions.get(item.snapshot.questionId);
+    if (original) await db.questions.put(applyReciteMastery(original, now));
+
+    if (existingEvent) {
+      await db.reciteEvents.put({ ...existingEvent, rating: 'mastered' });
+    } else {
+      const event: ReciteEvent = {
+        id: uid('recite'),
+        questionId: item.snapshot.questionId,
+        subjectId: item.snapshot.subjectId,
+        chapterId: item.snapshot.chapterId,
+        sessionId: session.id,
+        rating: 'mastered',
+        createdAt: now,
+      };
+      await db.reciteEvents.put(event);
+    }
+
+    const answer: SessionAnswer = { ...previous, rating: 'mastered' };
+    const next: StudySession = {
+      ...session,
+      answers: { ...session.answers, [itemId]: answer },
+      updatedAt: now,
+    };
+    await db.sessions.put(next);
+    await db.settings.put({ key: 'masteredIntroSeen', value: true });
+    return next;
+  });
+}
+
+/**
+ * Correct a fill-in-the-blank answer misgraded during recite. It withdraws the
+ * wrong side effects and turns the same ReciteEvent into “会”, without adding an
+ * Attempt or touching cumulative accuracy.
+ */
+export async function overrideReciteAnswer(sessionId: string, itemId: string, now = Date.now()): Promise<StudySession> {
+  return db.transaction('rw', db.sessions, db.questions, db.reciteEvents, db.attempts, async () => {
+    const session = await db.sessions.get(sessionId);
+    if (!session) throw new Error('背题记录不存在。');
+    if (session.kind !== 'recite') throw new Error('只有背题模式可以使用这里的人工确认。');
+    if (session.status !== 'active') throw new Error('背题已经结束，不能再修改这次判分。');
+    const item = session.items.find((candidate) => candidate.id === itemId);
+    if (!item) throw new Error('找不到这道题。');
+    if (item.snapshot.type !== 'blank') throw new Error('只有填空题需要人工确认“我答对了”。');
+    const previous = session.answers[itemId];
+    if (!previous?.submitted || !previous.reciteEventId) throw new Error('这道题还没有作答。');
+    if (previous.overridden || previous.result === 'correct') throw new Error('这道题已经判为正确了。');
+    const event = await db.reciteEvents.get(previous.reciteEventId);
+    if (!event) throw new Error('找不到这次背题记录。');
+    if (event.overridden || event.result === 'correct') throw new Error('这道题已经判为正确了。');
+    if (!event.rollback) throw new Error('这次作答没有可以回退的记录。');
+
+    const laterAttempts = await db.attempts.where('questionId').equals(event.questionId).toArray();
+    if (laterAttempts.some((attempt) => attempt.createdAt > event.createdAt)) {
+      throw new Error('这道题之后又有新的作答，之前的误判不能再改了。');
+    }
+    const relatedEvents = await db.reciteEvents.where('questionId').equals(event.questionId).toArray();
+    if (relatedEvents.some((other) => other.id !== event.id && other.createdAt > event.createdAt)) {
+      throw new Error('这道题之后又有新的背题记录，之前的误判不能再改了。');
+    }
+
+    const original = await db.questions.get(event.questionId);
+    if (original) await db.questions.put(revertAttemptOutcome(original, event.rollback, now));
+    await db.reciteEvents.put({ ...event, rating: 'know', result: 'correct', overridden: true });
+    const answer: SessionAnswer = { ...previous, rating: 'know', result: 'correct', overridden: true };
+    const next: StudySession = {
+      ...session,
+      answers: { ...session.answers, [itemId]: answer },
+      updatedAt: now,
+    };
+    await db.sessions.put(next);
     return next;
   });
 }

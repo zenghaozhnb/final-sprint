@@ -20,14 +20,14 @@ import {
 } from '../db/repository';
 import { formatAnswer, QUESTION_TYPE_LABEL, RESULT_LABEL } from '../lib/grading';
 import { clampPercent, formatDateTime, percent } from '../lib/format';
-import type { ReciteRating, SessionAnswer } from '../types';
+import type { AttemptResult, SessionAnswer } from '../types';
 import { EmptyState, PageLoading } from '../components/ui';
 import { useToast } from '../components/Toast';
 
-const RATING_LABEL: Record<ReciteRating, string> = {
-  know: '会',
-  notKnow: '不会',
-  mastered: '百分百会',
+const RECITE_RESULT_LABEL: Record<AttemptResult, string> = {
+  correct: '会 · 答对',
+  partial: '不会 · 部分正确',
+  wrong: '不会 · 答错',
 };
 
 export function PracticeResultPage() {
@@ -63,18 +63,23 @@ export function PracticeResultPage() {
   const isPaper = session.kind === 'paper';
   const items = session.items;
   const answersOf = (itemId: string): SessionAnswer => session.answers[itemId] ?? {};
-  const submitted = items.filter((item) => Boolean(answersOf(item.id).result));
-  const correct = submitted.filter((item) => answersOf(item.id).result === 'correct');
-  const partial = submitted.filter((item) => answersOf(item.id).result === 'partial');
-  const wrong = submitted.filter((item) => answersOf(item.id).result === 'wrong');
+  // New recite answers always store a real graded result. Legacy self-rated
+  // sessions only stored `rating`, so map those to their equivalent result.
+  const resultOf = (stored: SessionAnswer): AttemptResult | undefined =>
+    stored.result ?? (isRecite ? (stored.rating === 'know' ? 'correct' : stored.rating === 'notKnow' ? 'wrong' : undefined) : undefined);
+  const submitted = items.filter((item) => Boolean(resultOf(answersOf(item.id))));
+  const correct = submitted.filter((item) => resultOf(answersOf(item.id)) === 'correct');
+  const partial = submitted.filter((item) => resultOf(answersOf(item.id)) === 'partial');
+  const wrong = submitted.filter((item) => resultOf(answersOf(item.id)) === 'wrong');
   const gradedWrong = [...partial, ...wrong];
-  const skipped = items.filter((item) => answersOf(item.id).skipped || (!answersOf(item.id).result && !answersOf(item.id).rating));
+  const skipped = items.filter((item) => {
+    const stored = answersOf(item.id);
+    return stored.skipped || (!resultOf(stored) && stored.rating !== 'mastered');
+  });
   const accuracy = submitted.length > 0 ? correct.length / submitted.length : null;
-  const ratings = items.map((item) => answersOf(item.id).rating).filter((rating): rating is ReciteRating => Boolean(rating));
-  const masteredRatings = ratings.filter((rating) => rating === 'mastered').length;
-  const knowRatings = ratings.filter((rating) => rating === 'know').length;
-  const notKnowRatings = ratings.filter((rating) => rating === 'notKnow').length;
-  const doneCount = isRecite ? ratings.length : submitted.length + skipped.length;
+  const masteredRatings = items.filter((item) => answersOf(item.id).rating === 'mastered').length;
+  const notKnowCount = partial.length + wrong.length;
+  const doneCount = isRecite ? items.length - skipped.length : submitted.length + skipped.length;
   const firstSubjectId = items[0]?.snapshot.subjectId;
   const paperId = session.sourcePaperId;
   const ringPercent = isRecite
@@ -83,9 +88,9 @@ export function PracticeResultPage() {
 
   const title = isRecite ? '这一轮，背完了。' : isPaper ? '这张卷，交上了。' : '这一组，做完了。';
   const lead = isRecite
-    ? notKnowRatings > 0
-      ? `记住了 ${masteredRatings + knowRatings} 题，还有 ${notKnowRatings} 题不太熟。不会的题已经收进错题本，回头再刷一遍。`
-      : '每一题都认真回忆过了。保持这个节奏，考场上会更从容。'
+    ? doneCount === 0
+      ? '这一轮还没有作答记录。下次试着写下第一题的答案，系统会自动判对错。'
+      : `这一轮完成了 ${doneCount} 题：答对 ${correct.length} 题，记为「会」；${notKnowCount > 0 ? `答错或部分正确 ${notKnowCount} 题，记为「不会」，已收进错题本。` : '没有「不会」的题。'}${masteredRatings > 0 ? ` 其中 ${masteredRatings} 题已标为「百分百会」，之后的练习会默认跳过。` : ''}`
     : gradedWrong.length > 0
       ? `有 ${gradedWrong.length} 道题需要再看一眼。它们已经收进错题本，下次重组卷时再见。`
       : submitted.length === 0
@@ -109,8 +114,8 @@ export function PracticeResultPage() {
   }
 
   function answerTextForItem(item: (typeof items)[number], stored: SessionAnswer): string {
-    if (isRecite) return stored.rating ? RATING_LABEL[stored.rating] : '';
-    if (stored.skipped || !stored.result) return '';
+    if (stored.skipped) return '';
+    if (!isRecite && !stored.result) return '';
     return formatAnswer(item.snapshot, stored.response ?? []);
   }
 
@@ -132,7 +137,9 @@ export function PracticeResultPage() {
           <div className="result-meta">
             <span className="pill pill-plain">{session.title}</span>
             <span className="pill pill-plain">{items.length} 道题</span>
-            {!isRecite && skipped.length > 0 ? <span className="pill pill-plain">{skipped.length} 道跳过</span> : null}
+            {skipped.length > 0 ? (
+              <span className="pill pill-plain">{skipped.length} 道{isRecite ? '未作答' : '跳过'}</span>
+            ) : null}
           </div>
           <div className="result-actions">
             {isPaper && paperId ? (
@@ -155,7 +162,7 @@ export function PracticeResultPage() {
                   <Play size={18} fill="currentColor" aria-hidden="true" />
                   {isRecite ? '再背一轮' : '再来一组'}
                 </Link>
-                {gradedWrong.length > 0 || notKnowRatings > 0 ? (
+                {gradedWrong.length > 0 ? (
                   <Link to="/wrong" className="btn btn-secondary btn-lg">
                     <ListChecks size={18} aria-hidden="true" />
                     去错题本看看
@@ -190,7 +197,7 @@ export function PracticeResultPage() {
             </div>
           </div>
           <span className="result-ring-caption">
-            {isRecite ? '完成自评的题数' : `已作答 ${submitted.length} 题 · 跳过 ${skipped.length} 题`}
+            {isRecite ? '本轮已处理题数 · 不计入累计正确率' : `已作答 ${submitted.length} 题 · 跳过 ${skipped.length} 题`}
           </span>
         </div>
       </section>
@@ -201,26 +208,34 @@ export function PracticeResultPage() {
             <div className="card result-metric result-metric-green">
               <span className="result-metric-icon"><CheckCircle2 size={19} aria-hidden="true" /></span>
               <div>
-                <strong>{masteredRatings}</strong>
-                <span>百分百会</span>
+                <strong>{correct.length}</strong>
+                <span>会 · 答对</span>
               </div>
-              <small>之后的练习会默认跳过</small>
+              <small>按真实作答判对错，计入复习进度</small>
             </div>
-            <div className="card result-metric result-metric-pine">
-              <span className="result-metric-icon"><Brain size={19} aria-hidden="true" /></span>
+            <div className="card result-metric result-metric-honey">
+              <span className="result-metric-icon"><CircleAlert size={19} aria-hidden="true" /></span>
               <div>
-                <strong>{knowRatings}</strong>
-                <span>会</span>
+                <strong>{partial.length}</strong>
+                <span>不会 · 部分正确</span>
               </div>
-              <small>记住了，正常通过</small>
+              <small>多选没有选全，已记入错题本</small>
             </div>
             <div className="card result-metric result-metric-red">
               <span className="result-metric-icon"><XCircle size={19} aria-hidden="true" /></span>
               <div>
-                <strong>{notKnowRatings}</strong>
-                <span>不会</span>
+                <strong>{wrong.length}</strong>
+                <span>不会 · 答错</span>
               </div>
-              <small>已加入错题本并记一次错误</small>
+              <small>已记入错题本并记一次错误</small>
+            </div>
+            <div className="card result-metric result-metric-pine">
+              <span className="result-metric-icon"><Brain size={19} aria-hidden="true" /></span>
+              <div>
+                <strong>{masteredRatings}</strong>
+                <span>百分百会</span>
+              </div>
+              <small>独立掌握标记 · 之后的练习默认跳过</small>
             </div>
           </>
         ) : (
@@ -274,33 +289,44 @@ export function PracticeResultPage() {
             <div className="eyebrow">REVIEW</div>
             <h2>逐题回顾</h2>
           </div>
-          <p>{isRecite ? '答对不是唯一目的，混个脸熟也算进步。' : '每一道题都留下了记录，点开解析再看一眼。'}</p>
+          <p>
+            {isRecite
+              ? '答对记「会」，答错或部分正确记「不会」；百分百会会单独标出。'
+              : '每一道题都留下了记录，点开解析再看一眼。'}
+          </p>
         </div>
         <div className="review-list">
           {items.map((item, i) => {
             const stored = answersOf(item.id);
             const snapshot = item.snapshot;
             const rating = stored.rating;
-            const answerResult = stored.result;
-            const wasSkipped = isRecite ? !rating : stored.skipped || !answerResult;
-            const good = isRecite ? rating === 'know' || rating === 'mastered' : answerResult === 'correct';
-            const partialResult = !isRecite && answerResult === 'partial';
+            const answerResult = resultOf(stored);
+            const wasSkipped = skipped.includes(item);
+            const good = answerResult === 'correct' || (isRecite && rating === 'mastered');
+            const partialResult = answerResult === 'partial';
             const tone = wasSkipped ? 'skipped' : good ? 'good' : partialResult ? 'partial' : 'wrong';
+            const userAnswerText = answerTextForItem(item, stored);
             return (
               <article key={item.id} className={`review-item review-${tone}`}>
                 <span className="review-number">{String(i + 1).padStart(2, '0')}</span>
                 <div className="review-main">
                   <div className="review-meta">
                     <span className={`pill pill-type pill-${snapshot.type}`}>{QUESTION_TYPE_LABEL[snapshot.type]}</span>
-                    {isRecite ? (
+                    {answerResult ? (
                       <span className={`pill pill-result result-pill-${tone}`}>
-                        {rating ? RATING_LABEL[rating] : '未自评'}
+                        {isRecite ? RECITE_RESULT_LABEL[answerResult] : RESULT_LABEL[answerResult]}
                       </span>
-                    ) : answerResult ? (
-                      <span className={`pill pill-result result-pill-${tone}`}>{RESULT_LABEL[answerResult]}</span>
-                    ) : (
-                      <span className="pill pill-result result-pill-skipped">未作答 · 跳过</span>
-                    )}
+                    ) : !isRecite || wasSkipped ? (
+                      <span className="pill pill-result result-pill-skipped">
+                        {isRecite ? '未作答' : '未作答 · 跳过'}
+                      </span>
+                    ) : null}
+                    {isRecite && rating === 'mastered' ? (
+                      <span className="pill pill-mastered">
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                        百分百会
+                      </span>
+                    ) : null}
                   </div>
                   <h3 className="review-stem">{snapshot.stem || '（图片题）'}</h3>
                   {snapshot.images && snapshot.images.length > 0 ? (
@@ -311,28 +337,32 @@ export function PracticeResultPage() {
                     </div>
                   ) : null}
                   <div className="review-answer-row">
-                    {!wasSkipped && !isRecite ? (
+                    {!wasSkipped && userAnswerText ? (
                       <span>
                         <small>你的答案</small>
-                        <strong className={good ? 'is-good' : 'is-bad'}>{answerTextForItem(item, stored) || '—'}</strong>
+                        <strong className={good ? 'is-good' : 'is-bad'}>{userAnswerText}</strong>
                       </span>
                     ) : null}
                     {!wasSkipped ? (
                       <span>
-                        <small>{isRecite ? '正确答案' : '正确答案'}</small>
+                        <small>正确答案</small>
                         <strong>{formatAnswer(snapshot, snapshot.answer) || '—'}</strong>
                       </span>
                     ) : null}
                     {wasSkipped ? (
                       <span className="review-skipped-note">
-                        {isRecite ? '这题没有完成自评，不计入背题进度。' : '这题没有作答，不计错，也不计入完成数。'}
+                        {isRecite
+                          ? '这题没有作答，不计入背题进度，也不会进入错题本。'
+                          : '这题没有作答，不计错，也不计入完成数。'}
                       </span>
                     ) : null}
                   </div>
-                  {!isRecite && stored.overridden ? (
+                  {stored.overridden ? (
                     <p className="override-note">
                       <CheckCircle2 size={15} aria-hidden="true" />
-                      你确认这次答对了，已按全对记录，不计入错题本。
+                      {isRecite
+                        ? '你确认这次答对了，已改为「会」，这次错误已经撤回。'
+                        : '你确认这次答对了，已按全对记录，不计入错题本。'}
                     </p>
                   ) : null}
                   {!wasSkipped && !good && snapshot.analysis ? (
