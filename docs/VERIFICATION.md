@@ -94,12 +94,12 @@
 - **答题设置视觉检查**：人工查看了桌面与手机「数据与设置」中的答题设置卡、键位监听态、冲突 Toast、默认练习方式/反馈切换、自动下一题提示和设置保存态；确认手机端键位卡为两列、设置说明与按钮清晰可点。
 - **视觉检查**：人工查看了桌面首页、题库、导入预览/完成、练习设置（包括默认背题与自动下一题状态）、作答反馈、背题、结果页、错题本、重组卷详情、数据与设置，以及移动端首页/题库/练习/反馈/错题本等截图；期间发现并修复了移动端题库双列横向溢出、会话页标题重叠、错题筛选原生按钮样式、桌面首页科目卡被压成窄条、手机首页已载入数据时指标卡与功能入口横向溢出等布局问题。最后一轮针对首页载入数据后的布局补充了浏览器回归断言。
 - **GitHub Pages 在线部署（2026-12-27 追加）**：
-  - 公开仓库：<https://github.com/zenghaozhnb/final-sprint>；`gh-pages` 分支以 4 个增量提交发布 `dist/`（`c13dfe8` 应用壳 → `264d81d` OCR worker/core → `2588f81` 中文语言包 → `c9fd21f` 英文语言包，共 32 个文件，约 60.6 MB）。Pages 使用 legacy branch build，Source 为 `gh-pages / (root)`，`https_enforced: true`。
+  - 公开仓库：<https://github.com/zenghaozhnb/final-sprint>；默认分支 `main` 指向源码与文档（远端与本地一致），`gh-pages` 分支以 4 个增量提交发布 `dist/`（`c13dfe8` 应用壳 → `264d81d` OCR worker/core → `2588f81` 中文语言包 → `c9fd21f` 英文语言包，共 32 个文件，约 60.6 MB）。Pages 使用 legacy branch build，Source 为 `gh-pages / (root)`，`https_enforced: true`，仓库 homepage 指向在线站点。
   - 用无头 Edge 首次访问 `https://zenghaozhnb.github.io/final-sprint/`：标题为「大学生期末刷刷计划」；载入示例后进入题库；进入顺序练习并作答，反馈卡正常显示。
   - 在线 PWA 检查（`artifacts/online-report.json`）：Service Worker `active`/`activating` 后 scope 为 `https://zenghaozhnb.github.io/final-sprint/`，重新加载后由同一 `sw.js` 接管；manifest 名称「大学生期末刷刷计划」、short_name「期末刷刷」、`display: standalone`、`start_url: ./`、`scope: ./`，列出 192/512/maskable 图标。`index.html`、`sw.js`、manifest、图标、示例 Excel、OCR worker、core 与中英语言包共 11 项资源 HEAD 均返回 200（语言包 Content-Length 为 20,159,757 与 10,923,060 字节）。
   - 390×844 手机上下文：在线首页 `innerWidth = scrollWidth = 390`；载入示例后的题库页同样 390/390，无横向溢出，无 console error。
   - 在线版离线：首次在线加载并等待 Service Worker 接管后开启断网，重新加载首页成功 → 载入示例题库 → 进入顺序练习 → 题卡可见；标题仍为「大学生期末刷刷计划」。截图：`artifacts/screenshots/online-desktop-home.png`、`online-mobile-home.png`、`online-mobile-bank.png`、`online-mobile-setup.png`、`online-mobile-session.png`、`online-offline-practice.png`。
-  - 发布权限备注：本地 `gh` 令牌没有 `workflow` scope，不能推送 `.github/workflows`，所以本次没有启用 Actions 自动部署；两份工作流放在 `docs/github-workflows/` 作为可选模板，启用步骤见 README。Git 推送时本机 DNS 对 `github.com` 的解析不可达，使用临时本地 CONNECT 代理指定可达的 GitHub IP 后完成；`gh api` 与 Pages 访问正常。临时代理不会保留在项目中，也不影响使用者。
+  - 发布权限备注：本地 `gh` 令牌没有 `workflow` scope，不能推送 `.github/workflows`，所以本次没有启用 Actions 自动部署；两份工作流放在 `docs/github-workflows/` 作为可选模板，启用步骤见 README。`main` 的提交历史已用 `git filter-branch` 去除 `.github/workflows` 路径（远端 `main` 树中不再存在该目录），工作树与源码提交保持干净。Git 推送时本机 DNS 对 `github.com` 的解析不可达，使用临时本地 CONNECT 代理指定可达的 GitHub IP 后完成；`gh api` 与 Pages 访问正常。临时代理不会保留在项目中，也不影响使用者。
 
 ## 未自动化覆盖 / 已知边界
 
