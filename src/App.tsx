@@ -1,6 +1,7 @@
 import { HashRouter, Link, Route, Routes } from 'react-router-dom';
 import { CircleAlert } from 'lucide-react';
 import { ToastProvider } from './components/Toast';
+import { InstallProvider } from './components/InstallApp';
 import { Layout } from './components/Layout';
 import { EmptyState } from './components/ui';
 import { HomePage } from './pages/HomePage';
@@ -37,25 +38,27 @@ function NotFoundPage() {
 export default function App() {
   return (
     <ToastProvider>
-      <HashRouter>
-        <Routes>
-          <Route path="/print/wrong" element={<PrintWrongBookPage />} />
-          <Route path="/print/paper/:paperId" element={<PrintPaperPage />} />
-          <Route element={<Layout />}>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/bank" element={<QuestionBankPage />} />
-            <Route path="/import" element={<ImportPage />} />
-            <Route path="/practice" element={<PracticeSetupPage />} />
-            <Route path="/practice/session/:sessionId" element={<PracticeSessionPage />} />
-            <Route path="/practice/result/:sessionId" element={<PracticeResultPage />} />
-            <Route path="/wrong" element={<WrongBookPage />} />
-            <Route path="/papers" element={<PapersPage />} />
-            <Route path="/papers/:paperId" element={<PaperDetailPage />} />
-            <Route path="/data" element={<DataPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Route>
-        </Routes>
-      </HashRouter>
+      <InstallProvider>
+        <HashRouter>
+          <Routes>
+            <Route path="/print/wrong" element={<PrintWrongBookPage />} />
+            <Route path="/print/paper/:paperId" element={<PrintPaperPage />} />
+            <Route element={<Layout />}>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/bank" element={<QuestionBankPage />} />
+              <Route path="/import" element={<ImportPage />} />
+              <Route path="/practice" element={<PracticeSetupPage />} />
+              <Route path="/practice/session/:sessionId" element={<PracticeSessionPage />} />
+              <Route path="/practice/result/:sessionId" element={<PracticeResultPage />} />
+              <Route path="/wrong" element={<WrongBookPage />} />
+              <Route path="/papers" element={<PapersPage />} />
+              <Route path="/papers/:paperId" element={<PaperDetailPage />} />
+              <Route path="/data" element={<DataPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Route>
+          </Routes>
+        </HashRouter>
+      </InstallProvider>
     </ToastProvider>
   );
 }

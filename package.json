@@ -1,7 +1,7 @@
 {
   "name": "final-sprint",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "大学生期末刷刷计划 —— 本地优先、可离线安装的刷题 PWA",
   "type": "module",
   "license": "MIT",

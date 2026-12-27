@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BookOpen,
   Database,
+  Download,
   House,
   NotebookTabs,
   RotateCcw,
@@ -10,6 +11,7 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
+import { useInstallUi } from './InstallApp';
 
 const NAV_ITEMS = [
   { to: '/', label: '学习首页', icon: House, end: true },
@@ -36,6 +38,7 @@ function Brand() {
 
 export function Layout() {
   const location = useLocation();
+  const { installed, openGuide } = useInstallUi();
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -63,6 +66,17 @@ export function Layout() {
           })}
         </nav>
         <div className="sidebar-spacer" />
+        {!installed ? (
+          <button type="button" className="sidebar-install" onClick={openGuide} data-testid="sidebar-install">
+            <span className="sidebar-install-icon">
+              <Download size={18} aria-hidden="true" />
+            </span>
+            <span className="sidebar-install-copy">
+              <strong>安装到手机 / 电脑</strong>
+              <small>找不到按钮？点这里看步骤</small>
+            </span>
+          </button>
+        ) : null}
         <div className="sidebar-note">
           <span className="sidebar-note-icon">
             <ShieldCheck size={20} aria-hidden="true" />
@@ -73,16 +87,24 @@ export function Layout() {
           </div>
         </div>
         <div className="sidebar-meta">
-          <span>v0.1.1</span>
+          <span>v0.1.2</span>
           <span>MIT 开源</span>
         </div>
       </aside>
 
       <div className="mobile-topbar">
         <Brand />
-        <NavLink to="/data" className="icon-button mobile-settings" aria-label="数据与设置">
-          <Settings size={20} aria-hidden="true" />
-        </NavLink>
+        <div className="mobile-top-actions">
+          {!installed ? (
+            <button type="button" className="mobile-install" onClick={openGuide} data-testid="mobile-install">
+              <Download size={15} aria-hidden="true" />
+              <span>安装</span>
+            </button>
+          ) : null}
+          <NavLink to="/data" className="icon-button mobile-settings" aria-label="数据与设置">
+            <Settings size={20} aria-hidden="true" />
+          </NavLink>
+        </div>
       </div>
 
       <main className="app-main">

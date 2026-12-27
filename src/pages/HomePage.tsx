@@ -20,6 +20,7 @@ import { clampPercent, formatShortDate, greeting, percent } from '../lib/format'
 import { loadSampleBank } from '../db/repository';
 import { Metric, PageLoading, ProgressBar } from '../components/ui';
 import { useToast } from '../components/Toast';
+import { InstallBanner } from '../components/InstallApp';
 import type { StudySession } from '../types';
 
 function answeredCount(session: StudySession): number {
@@ -148,6 +149,8 @@ export function HomePage() {
         </div>
         {goalCard}
       </section>
+
+      <InstallBanner />
 
       {active ? (
         <Link to={`/practice/session/${active.id}`} className="continue-card">
